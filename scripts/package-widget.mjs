@@ -547,7 +547,10 @@ for (const file of stagedFiles) {
       if (!/carrier email results/i.test(text)) {
         throw new Error("Related-list widget.js must hide Carrier Email Results rows.");
       }
-      if (!/\\s\*,\\s\*10/.test(text)) {
+      if (
+        !/\\s\*,\\s\*10/.test(text) &&
+        !text.includes("10\\\\d{5,6}(?:\\\\s*,\\\\s*10")
+      ) {
         throw new Error("Related-list widget.js must read comma-separated claim lists from the original email.");
       }
       if (!/filesById/.test(text) || !/"attachments"/.test(text)) {
@@ -1014,14 +1017,12 @@ function listZip(zipPath) {
 
 writeZip(distZip);
 writeZip(downloadsZip);
-if (!RELATED) {
-  fs.mkdirSync(releasesDir, { recursive: true });
-  fs.copyFileSync(distZip, releasesZip);
-}
+fs.mkdirSync(releasesDir, { recursive: true });
+fs.copyFileSync(distZip, releasesZip);
 
 console.log(`Wrote ${distZip}`);
 console.log(`Wrote ${downloadsZip}`);
-if (!RELATED && fs.existsSync(releasesZip)) {
+if (fs.existsSync(releasesZip)) {
   console.log(`Wrote ${releasesZip}`);
 }
 if (fs.existsSync(downloadsReadme)) {
