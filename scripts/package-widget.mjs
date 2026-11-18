@@ -22,6 +22,8 @@ const zipName = RELATED
 const distZip = path.join(dist, zipName);
 const downloadsDir = path.join(os.homedir(), "Downloads");
 const downloadsZip = path.join(downloadsDir, zipName);
+const releasesDir = path.join(root, "releases");
+const releasesZip = path.join(releasesDir, zipName);
 const downloadsReadme = path.join(
   downloadsDir,
   RELATED ? "Carrier-Responses-Related-List-README.txt" : "Carrier-Responses-README.txt",
@@ -1012,9 +1014,16 @@ function listZip(zipPath) {
 
 writeZip(distZip);
 writeZip(downloadsZip);
+if (!RELATED) {
+  fs.mkdirSync(releasesDir, { recursive: true });
+  fs.copyFileSync(distZip, releasesZip);
+}
 
 console.log(`Wrote ${distZip}`);
 console.log(`Wrote ${downloadsZip}`);
+if (!RELATED && fs.existsSync(releasesZip)) {
+  console.log(`Wrote ${releasesZip}`);
+}
 if (fs.existsSync(downloadsReadme)) {
   console.log(`Wrote ${downloadsReadme} (README, not inside the widget zip)`);
 }

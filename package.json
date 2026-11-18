@@ -11,6 +11,7 @@
     "build": "vite build",
     "build:widget": "vite build --mode widget",
     "widget:zip": "npm run build:widget && node scripts/package-widget.mjs",
+    "release:widget": "npm run widget:zip",
     "widget:zip:related": "node scripts/package-widget.mjs --related",
     "start": "node server/index.js",
     "release:minor": "npm version minor --no-git-tag-version",
