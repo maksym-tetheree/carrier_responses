@@ -1,0 +1,277 @@
+// Carrier Responses — CRM Function: carrier_graph_proxy
+// Edit the existing function (do not create a second one):
+//   Setup > Developer Space > Functions → open carrier_graph_proxy
+//   API name: carrier_graph_proxy (Zoho may display Carrier_Graph_Proxy)
+//   Type: Standalone (Automation). REST API functions cannot run from this widget.
+//   If AUTHENTICATION_FAILURE: change type REST API → Standalone → Save.
+//   Arguments (exactly these two, both String) — not method/url (those collide
+//   with CONNECTION.invoke reserved fields and cause INVALID_REQUEST):
+//     httpMethod
+//     graphUrl
+// Paste this file over the existing script and Save. Do not put Graph secrets
+// in the widget zip. Do not use FUNCTIONS.execute.
+//
+// Widget calls a flat arguments map (values are strings). Do not stringify the
+// whole arguments object. Do not pass credentials. Graph $select/$top/$filter
+// belong on the graphUrl query string.
+//
+//   CONNECTION.invoke("zdbconnection") POST
+//   https://www.zohoapis.com/crm/v2/functions/carrier_graph_proxy/actions/execute
+//   {
+//     url: "https://www.zohoapis.com/crm/v2/functions/carrier_graph_proxy/actions/execute",
+//     method: "POST",
+//     headers: { "Content-Type": "application/json" },
+//     parameters: { arguments: { httpMethod: "GET", graphUrl: "<graph inbox url>" } }
+//   }
+//   Also try parameters as the arguments object only (no nested reserved keys):
+//     parameters: { httpMethod: "GET", graphUrl: "<graph inbox url>" }
+// zdbconnection is Zoho CRM auth only. Do not use it for graph.microsoft.com.
+//
+// CRM Organization Variable name is exactly: graph
+//   Setup > Developer Space > Variables → name graph
+//   Value is JSON: tenant_id, client_id, scope, client_secret, grant_type
+//
+// Read order (secret stays in Zoho, not in the widget zip):
+//   1) zoho.crm.getOrgVariable("graph")     PRIMARY
+//   2) appVariables.get("graph")            if they stored it in Deluge appVariables
+//   3) zoho.appVariables.get("graph")
+//
+// Token + Graph run via invokeurl. Do not use zdbconnection for Graph URLs.
+
+map carrier_graph_proxy(String httpMethod, String graphUrl)
+{
+	graphVars = Map();
+
+	try
+	{
+		orgRaw = zoho.crm.getOrgVariable("graph");
+		if(orgRaw != null)
+		{
+			if(orgRaw instanceof Map)
+			{
+				if(orgRaw.get("tenant_id") != null || orgRaw.get("client_id") != null)
+				{
+					graphVars = orgRaw;
+				}
+				else if(orgRaw.get("Content") != null)
+				{
+					contentRaw = orgRaw.get("Content");
+					if(contentRaw instanceof Map)
+					{
+						graphVars = contentRaw;
+					}
+					else if(contentRaw != null && contentRaw.toString().trim() != "")
+					{
+						graphVars = contentRaw.toString().toMap();
+					}
+				}
+				else if(orgRaw.get("Success") != null)
+				{
+					successMap = orgRaw.get("Success");
+					if(successMap instanceof Map && successMap.get("Content") != null)
+					{
+						contentRaw = successMap.get("Content");
+						if(contentRaw instanceof Map)
+						{
+							graphVars = contentRaw;
+						}
+						else
+						{
+							graphVars = contentRaw.toString().toMap();
+						}
+					}
+				}
+			}
+			else if(orgRaw.toString().trim() != "")
+			{
+				graphVars = orgRaw.toString().toMap();
+			}
+		}
+	}
+	catch (orgErr)
+	{
+		graphVars = Map();
+	}
+
+	if(graphVars.isEmpty())
+	{
+		try
+		{
+			appRaw = appVariables.get("graph");
+			if(appRaw != null)
+			{
+				if(appRaw instanceof Map)
+				{
+					graphVars = appRaw;
+				}
+				else if(appRaw.toString().trim() != "")
+				{
+					graphVars = appRaw.toString().toMap();
+				}
+			}
+		}
+		catch (appErr)
+		{
+			graphVars = Map();
+		}
+	}
+
+	if(graphVars.isEmpty())
+	{
+		try
+		{
+			appRaw2 = zoho.appVariables.get("graph");
+			if(appRaw2 != null)
+			{
+				if(appRaw2 instanceof Map)
+				{
+					graphVars = appRaw2;
+				}
+				else if(appRaw2.toString().trim() != "")
+				{
+					graphVars = appRaw2.toString().toMap();
+				}
+			}
+		}
+		catch (appErr2)
+		{
+			graphVars = Map();
+		}
+	}
+
+	tenantId = ifnull(graphVars.get("tenant_id"), ifnull(graphVars.get("tenantId"), "")).toString().trim();
+	clientId = ifnull(graphVars.get("client_id"), ifnull(graphVars.get("clientId"), "")).toString().trim();
+	scopeVal = ifnull(graphVars.get("scope"), "").toString().trim();
+	grantType = ifnull(graphVars.get("grant_type"), ifnull(graphVars.get("grantType"), "")).toString().trim();
+	clientSecret = ifnull(graphVars.get("client_secret"), ifnull(graphVars.get("clientSecret"), "")).toString().trim();
+	if(scopeVal == "")
+	{
+		scopeVal = "https://graph.microsoft.com/.default";
+	}
+	if(grantType == "")
+	{
+		grantType = "client_credentials";
+	}
+
+	if(tenantId == "" || clientId == "" || clientSecret == "")
+	{
+		missing = Map();
+		err = Map();
+		err.put("code", "GRAPH_VAR_MISSING");
+		err.put("message", "CRM Organization Variable named graph is missing. Setup > Developer Space > Variables → name exactly graph. Value is JSON with tenant_id, client_id, scope, client_secret, grant_type. If you used appVariables.put, create the same JSON as org variable graph.");
+		missing.put("error", err);
+		return missing;
+	}
+
+	fullUrl = ifnull(graphUrl, "").toString().trim();
+	if(fullUrl == "")
+	{
+		fail = Map();
+		err = Map();
+		err.put("code", "INVALID_URL");
+		err.put("message", "carrier_graph_proxy requires argument graphUrl.");
+		fail.put("error", err);
+		return fail;
+	}
+	if(!fullUrl.startsWith("http"))
+	{
+		if(!fullUrl.startsWith("/"))
+		{
+			fullUrl = "/" + fullUrl;
+		}
+		fullUrl = "https://graph.microsoft.com/v1.0" + fullUrl;
+	}
+	if(!fullUrl.contains("graph.microsoft.com"))
+	{
+		fail = Map();
+		err = Map();
+		err.put("code", "INVALID_URL");
+		err.put("message", "Only Microsoft Graph URLs are allowed. Do not use zdbconnection for Graph.");
+		fail.put("error", err);
+		return fail;
+	}
+
+	tokenUrl = "https://login.microsoftonline.com/" + tenantId + "/oauth2/v2.0/token";
+	tokenParams = Map();
+	tokenParams.put("client_id", clientId);
+	tokenParams.put("client_secret", clientSecret);
+	tokenParams.put("grant_type", grantType);
+	tokenParams.put("scope", scopeVal);
+	tokenResp = invokeurl
+	[
+		url :tokenUrl
+		type :POST
+		parameters :tokenParams
+		content-type :"application/x-www-form-urlencoded"
+	];
+	if(!(tokenResp instanceof Map))
+	{
+		tokenResp = tokenResp.toString().toMap();
+	}
+	accessToken = ifnull(tokenResp.get("access_token"), "");
+	if(accessToken == "")
+	{
+		fail = Map();
+		err = Map();
+		err.put("code", "TOKEN_FAILED");
+		err.put("message", "Graph token request failed. Check CRM variable graph (tenant_id, client_id, scope, grant_type).");
+		fail.put("error", err);
+		return fail;
+	}
+
+	headerMap = Map();
+	headerMap.put("Authorization", "Bearer " + accessToken);
+	headerMap.put("ConsistencyLevel", "eventual");
+	headerMap.put("Prefer", "outlook.body-content-type=\"html\"");
+	requestMethod = ifnull(httpMethod, "GET").toString().trim().toUpperCase();
+	if(requestMethod == "PATCH")
+	{
+		headerMap.put("Content-Type", "application/json");
+		bodyMap = Map();
+		bodyMap.put("isRead", true);
+		graphResp = invokeurl
+		[
+			url :fullUrl
+			type :PATCH
+			parameters :bodyMap
+			headers :headerMap
+			content-type :"application/json"
+		];
+	}
+	else if(requestMethod == "POST")
+	{
+		graphResp = invokeurl
+		[
+			url :fullUrl
+			type :POST
+			headers :headerMap
+		];
+	}
+	else if(requestMethod == "PUT")
+	{
+		graphResp = invokeurl
+		[
+			url :fullUrl
+			type :PUT
+			headers :headerMap
+		];
+	}
+	else
+	{
+		graphResp = invokeurl
+		[
+			url :fullUrl
+			type :GET
+			headers :headerMap
+		];
+	}
+	if(graphResp == null)
+	{
+		return Map();
+	}
+	if(graphResp instanceof Map)
+	{
+		return graphResp;
+	}
+	return graphResp.toString().toMap();
+}

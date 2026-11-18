@@ -1,0 +1,126 @@
+// Carrier Responses — CRM Function: carrier_deal_update
+// Create as zohoadmin (Setup > Developer Space > Functions):
+//   API name: carrier_deal_update
+//   Category: Standalone
+//   Enable: Invoke as REST API  (required — widgets can only execute REST API functions)
+//   Do not add dealId / fieldsJson arguments. REST API uses crmAPIRequest.
+// Paste this script and Save. zoho.crm.updateRecord runs with admin-level CRM access.
+// Do not put secrets in the widget zip.
+//
+// Widget invoke (official):
+//   ZOHO.CRM.FUNCTIONS.execute("carrier_deal_update", {
+//     arguments: JSON.stringify({ dealId, fieldsJson })
+//   });
+
+dealId = "";
+fieldsJson = "";
+params = crmAPIRequest.get("params");
+if(params != null)
+{
+	argsVal = params.get("arguments");
+	if(argsVal != null)
+	{
+		try
+		{
+			dealId = ifnull(argsVal.get("dealId"),"").toString().trim();
+			fieldsJson = ifnull(argsVal.get("fieldsJson"),"").toString();
+		}
+		catch (e)
+		{
+			argsMap = argsVal.toString().toMap();
+			dealId = ifnull(argsMap.get("dealId"),"").toString().trim();
+			fieldsJson = ifnull(argsMap.get("fieldsJson"),"").toString();
+		}
+	}
+}
+if(dealId == "")
+{
+	body = crmAPIRequest.get("body");
+	if(body != null)
+	{
+		try
+		{
+			dealId = ifnull(body.get("dealId"),"").toString().trim();
+			fieldsJson = ifnull(body.get("fieldsJson"),"").toString();
+		}
+		catch (e2)
+		{
+			bodyMap = body.toString().toMap();
+			dealId = ifnull(bodyMap.get("dealId"),"").toString().trim();
+			fieldsJson = ifnull(bodyMap.get("fieldsJson"),"").toString();
+		}
+	}
+}
+if(dealId == "")
+{
+	return {"code":"ERROR","message":"Missing Deal id."};
+}
+payload = Map();
+raw = ifnull(fieldsJson,"").toString().trim();
+if(raw != "")
+{
+	payload = raw.toMap();
+}
+payload.remove("id");
+payload.remove("Id");
+payload.remove("ID");
+if(payload.isEmpty())
+{
+	return {"code":"ERROR","message":"Missing Deal fields."};
+}
+response = zoho.crm.updateRecord("Deals",dealId,payload);
+code = "";
+if(response != null)
+{
+	try
+	{
+		code = ifnull(response.get("code"),"").toString();
+	}
+	catch (e3)
+	{
+		if(response instanceof List && response.size() > 0)
+		{
+			first = response.get(0);
+			code = ifnull(first.get("code"),"").toString();
+			response = first;
+		}
+	}
+}
+locked = code.contains("LOCK") || code.contains("CANNOT_PERFORM") || code.contains("NOT_APPROVED");
+if(code != "SUCCESS" && code != "success" && locked)
+{
+	lockUrl = "https://www.zohoapis.com/crm/v8/Deals/" + dealId + "/Locking_Information__s?fields=id,Lock_Source__s";
+	locks = invokeurl
+	[
+		url :lockUrl
+		type :GET
+	];
+	lockRows = List();
+	try
+	{
+		lockRows = locks.get("data");
+	}
+	catch (e4)
+	{
+		lockRows = zoho.crm.getRelatedRecords("Locking_Information__s","Deals",dealId);
+	}
+	if(lockRows != null)
+	{
+		for each lock in lockRows
+		{
+			lockId = ifnull(lock.get("id"),"").toString();
+			source = ifnull(lock.get("Lock_Source__s"),"").toString();
+			if(lockId != "" && source != "Automatic")
+			{
+				deleteUrl = "https://www.zohoapis.com/crm/v8/Deals/" + dealId + "/Locking_Information__s/" + lockId;
+				invokeurl
+				[
+					url :deleteUrl
+					type :DELETE
+				];
+			}
+		}
+	}
+	response = zoho.crm.updateRecord("Deals",dealId,payload);
+}
+return response;

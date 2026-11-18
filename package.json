@@ -1,15 +1,21 @@
 {
   "name": "correspondance-inbox",
-  "version": "1.7.0",
+  "version": "1.5.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "concurrently -k \"npm:dev:server\" \"npm:dev:client\"",
     "dev:server": "node --watch server/index.js",
     "dev:client": "vite",
+    "certs": "node scripts/ensure-local-certs.mjs",
     "build": "vite build",
+    "build:widget": "vite build --mode widget",
+    "widget:zip": "npm run build:widget && node scripts/package-widget.mjs",
+    "widget:zip:related": "node scripts/package-widget.mjs --related",
     "start": "node server/index.js",
-    "release:minor": "npm version minor --no-git-tag-version"
+    "release:minor": "npm version minor --no-git-tag-version",
+    "test:claim-pdf": "node scripts/probe-send-email-claim-pdf.mjs 1046944",
+    "test:send-email-pdf": "node scripts/test-zworkdrive-wire.mjs && node scripts/test-claim-pdf-oversize-parse.mjs && node scripts/probe-getclaimpdffiles.mjs 1046944 && npm run test:claim-pdf"
   },
   "dependencies": {
     "cors": "^2.8.5",

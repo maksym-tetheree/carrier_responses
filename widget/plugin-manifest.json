@@ -1,0 +1,72 @@
+{
+  "locale": "en",
+  "service": "CRM",
+  "version": "1.4.0",
+  "storage": false,
+  "whiteListedDomains": [
+    "https://live.zwidgets.com",
+    "https://www.zohoapis.com",
+    "https://crm.zoho.com",
+    "https://accounts.zoho.com",
+    "https://login.microsoftonline.com",
+    "https://graph.microsoft.com",
+    "https://creatorapp.zoho.com",
+    "https://zoho-helper.condata.com",
+    "https://prod-zoho-data-backend.azurewebsites.net",
+    "https://workdrive.zoho.com",
+    "https://download-accl.zoho.com",
+    "https://previewengine-accl.zohopublic.com",
+    "https://workdrive.zohopublic.com",
+    "https://files-accl.zohoexternal.com",
+    "https://*.blob.core.windows.net"
+  ],
+  "cspDomains": {
+    "connect-src": [
+      "https://live.zwidgets.com",
+      "https://www.zohoapis.com",
+      "https://crm.zoho.com",
+      "https://accounts.zoho.com",
+      "https://login.microsoftonline.com",
+      "https://graph.microsoft.com",
+      "https://creatorapp.zoho.com",
+      "https://zoho-helper.condata.com",
+      "https://prod-zoho-data-backend.azurewebsites.net",
+      "https://workdrive.zoho.com",
+      "https://download-accl.zoho.com",
+      "https://previewengine-accl.zohopublic.com",
+      "https://workdrive.zohopublic.com",
+      "https://files-accl.zohoexternal.com",
+      "https://*.blob.core.windows.net"
+    ],
+    "img-src": [
+      "data:",
+      "blob:",
+      "https:",
+      "cid:"
+    ],
+    "style-src": [
+      "'unsafe-inline'"
+    ],
+    "font-src": [],
+    "script-src": [
+      "https://live.zwidgets.com",
+      "'unsafe-inline'"
+    ]
+  },
+  "modules": {
+    "widgets": [
+      {
+        "location": "crm_home_dashboard",
+        "name": "Carrier Responses",
+        "logo": "https://www.zoho.com/crm/images/logo/zoho-crm-logo.svg",
+        "url": "/app/widget.html"
+      },
+      {
+        "location": "crm.record.now",
+        "name": "Carrier Responses",
+        "logo": "https://www.zoho.com/crm/images/logo/zoho-crm-logo.svg",
+        "url": "/app/widget.html"
+      }
+    ]
+  }
+}

@@ -4,3 +4,12 @@ dist
 *.log
 .DS_Store
 .vite
+.tmp-related-list-package
+.tmp-related-preview
+.tmp-probe-pdf
+.tmp-zip-inspect
+Carrier Responses.zip
+scripts/doc-screenshot/staging
+certs
+tools
+

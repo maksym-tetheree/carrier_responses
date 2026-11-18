@@ -3,7 +3,23 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Correspondance Inbox</title>
+    <title>Carrier Responses</title>
+    <script src="https://live.zwidgets.com/js-sdk/1.2/ZohoEmbededAppSDK.min.js"></script>
+    <script>
+      (function () {
+        function namedClaim(raw) {
+          var text = String(raw || "").replace(/^[#?]/, "");
+          if (!text) return;
+          var claim = "";
+          try { claim = new URLSearchParams(text).get("claim") || new URLSearchParams(text).get("claimNumber") || ""; } catch (e) {}
+          if (!/^10\d{5,6}$/.test(claim)) return;
+          try { sessionStorage.setItem("carrierResponses_claim", claim); } catch (e) {}
+        }
+        namedClaim(location.hash);
+        namedClaim(location.search);
+      })();
+    </script>
+    <script src="./js/config.js"></script>
   </head>
   <body>
     <div id="root"></div>

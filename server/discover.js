@@ -131,15 +131,31 @@ export async function discoverMailboxes(token, envMailbox = "") {
 }
 
 export async function loadMailboxMessages(token, mailboxes, options) {
-  const batches = await Promise.all(
-    mailboxes.map(async (mailbox) => {
-      const data = await listMessages(token, mailbox, options);
-      return (data.value || []).map((message) => ({ ...message, mailbox }));
-    }),
-  );
-  return batches
+  const batches = [];
+  const searchedEmails = [];
+  const seenEmails = new Set();
+  let firstPage = null;
+  for (const mailbox of mailboxes) {
+    const data = await listMessages(token, mailbox, options);
+    if (!firstPage) firstPage = data;
+    for (const email of data.searchedEmails || []) {
+      const key = String(email || "").trim().toLowerCase();
+      if (!key || seenEmails.has(key)) continue;
+      seenEmails.add(key);
+      searchedEmails.push(key);
+    }
+    batches.push((data.value || []).map((message) => ({ ...message, mailbox })));
+  }
+  const messages = batches
     .flat()
     .sort((a, b) => String(b.receivedDateTime || "").localeCompare(String(a.receivedDateTime || "")));
+  return {
+    messages,
+    searchedEmails,
+    nextLink: firstPage?.nextLink || firstPage?.["@odata.nextLink"] || undefined,
+    leftover: firstPage?.leftover || [],
+    hasMore: Boolean(firstPage?.hasMore || firstPage?.nextLink || firstPage?.["@odata.nextLink"]),
+  };
 }
 
 export function clearMailboxCache() {

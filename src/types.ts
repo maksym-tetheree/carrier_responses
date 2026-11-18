@@ -26,7 +26,9 @@ export type GraphMessage = {
   isDraft?: boolean;
   webLink?: string;
   mailbox?: string;
+  internetMessageId?: string;
   from?: Recipient;
+  sender?: Recipient;
   replyTo?: Recipient[];
   toRecipients?: Recipient[];
   ccRecipients?: Recipient[];
@@ -51,12 +53,24 @@ export type MailboxOption = {
   userPrincipalName?: string;
 };
 
+export type ClaimLink = {
+  number: string;
+  dealId: string | null;
+  dealName?: string | null;
+  aiStatusSuggestion?: string | null;
+  url: string | null;
+  searchError?: string | null;
+};
+
 export type HealthResponse = {
   ok: boolean;
   version: string;
   mailbox: string | null;
   mailboxCount?: number;
   configured: boolean;
+  zohoConfigured?: boolean;
 };
 
 export type ViewId = "inbound" | "unread" | "responses" | "sent";
+
+export type MailFolderId = "inbox" | "archive";
