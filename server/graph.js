@@ -343,8 +343,33 @@ function isOriginalMailboxOutbound(message, mailbox) {
   return fromAddress(message) === mailboxAddress(mailbox);
 }
 
+function outboundAssignedUserAddresses(outbound, mailbox) {
+  const box = mailboxAddress(mailbox);
+  const seen = new Set();
+  const addresses = [];
+  for (const list of [outbound?.toRecipients, outbound?.ccRecipients, outbound?.bccRecipients]) {
+    for (const recipient of list || []) {
+      const address = String(recipient.emailAddress?.address || "").trim().toLowerCase();
+      if (!address || address === box || seen.has(address)) continue;
+      seen.add(address);
+      addresses.push(address);
+    }
+  }
+  return addresses;
+}
+
+function userOwnsOriginalOutbound(outbound, emails, mailbox) {
+  if (!isOriginalMailboxOutbound(outbound, mailbox)) return false;
+  if (originalReplyToMatchesUser(outbound, emails, mailbox)) return true;
+  if (humanReplyToAddresses(outbound, mailbox).length) return false;
+  const box = mailboxAddress(mailbox);
+  const wanted = new Set(parseRecipientEmails(emails));
+  wanted.delete(box);
+  return outboundAssignedUserAddresses(outbound, mailbox).some((address) => wanted.has(address));
+}
+
 function isCandidateOriginalForUser(outbound, emails, mailbox) {
-  return isOriginalMailboxOutbound(outbound, mailbox) && originalReplyToMatchesUser(outbound, emails, mailbox);
+  return userOwnsOriginalOutbound(outbound, emails, mailbox);
 }
 
 function oldestOutbound(messages, mailbox) {

@@ -15,6 +15,8 @@
     "widget:zip:related": "node scripts/package-widget.mjs --related",
     "start": "node server/index.js",
     "release:minor": "npm version minor --no-git-tag-version",
+    "test:user-inbox": "node scripts/test-selected-user-match.mjs",
+    "probe:user-inbox": "node scripts/probe-user-inbox-count.mjs",
     "test:claim-pdf": "node scripts/probe-send-email-claim-pdf.mjs 1046944",
     "test:send-email-pdf": "node scripts/test-zworkdrive-wire.mjs && node scripts/test-claim-pdf-oversize-parse.mjs && node scripts/probe-getclaimpdffiles.mjs 1046944 && npm run test:claim-pdf"
   },

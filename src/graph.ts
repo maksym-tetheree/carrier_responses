@@ -530,7 +530,8 @@ function humanReplyToAddresses(message: GraphMessage | null | undefined, mailbox
   return addresses;
 }
 
-const SENT_REPLY_SELECT = "id,conversationId,subject,replyTo,sentDateTime,from,receivedDateTime";
+const SENT_REPLY_SELECT =
+  "id,conversationId,subject,replyTo,toRecipients,ccRecipients,sentDateTime,from,receivedDateTime";
 const INBOX_MATCH_SELECT = MESSAGE_LIST_SELECT;
 const SENT_INDEX_BLOCKING_TIMEOUT_MS = 8_000;
 const SENT_INDEX_TTL_MS = 5 * 60 * 1000;
@@ -654,6 +655,62 @@ function dedupeMessages(messages: GraphMessage[]): GraphMessage[] {
   return out;
 }
 
+const USER_INBOX_FILL_HOPS = 30;
+
+function keepDirectInboundForUser(
+  mailbox: string,
+  wanted: string[],
+  unread: boolean,
+  searchTerm: string,
+): (message: GraphMessage) => boolean {
+  const needle = String(searchTerm || "").toLowerCase();
+  return (message: GraphMessage) => {
+    if (!message?.id) return false;
+    if (isDeliveryStatus(message)) return false;
+    if (!isInbound(message, mailbox)) return false;
+    if (unread && message.isRead !== false) return false;
+    if (!messageInvolvesUser(message, wanted)) return false;
+    if (needle) {
+      const hay = `${message.subject || ""} ${message.bodyPreview || ""} ${fromAddress(message)}`.toLowerCase();
+      if (!hay.includes(needle)) return false;
+    }
+    return true;
+  };
+}
+
+async function listInboxAddressedToUser(
+  mailbox: string,
+  folder: string,
+  wanted: string[],
+  pageSize: number,
+  unread: boolean,
+  searchTerm: string,
+  generation?: number,
+  nextLink?: string,
+  leftover?: GraphMessage[],
+): Promise<{ value: GraphMessage[]; nextLink?: string; leftover: GraphMessage[]; hasMore: boolean; hops: number }> {
+  const keep = keepDirectInboundForUser(mailbox, wanted, unread, searchTerm);
+  let first: MessagePage | null = null;
+  const seed = (leftover || []).filter(keep);
+  if (seed.length < pageSize) {
+    first = await requestFolderPage(mailbox, folder, {
+      top: pageSize,
+      search: searchTerm,
+      unread,
+      nextLink: nextLink && !isAllUsersFolderLink(nextLink) ? nextLink : undefined,
+      generation,
+    });
+  }
+  return fillVisiblePage(first, {
+    pageSize,
+    keep,
+    leftover: seed,
+    nextLink,
+    generation,
+    maxFillHops: USER_INBOX_FILL_HOPS,
+  });
+}
+
 async function fillVisiblePage(
   first: MessagePage | null,
   {
@@ -713,9 +770,39 @@ function isOriginalMailboxOutbound(message: GraphMessage | null | undefined, mai
   return fromAddress(message) === mailboxAddress(mailbox);
 }
 
+function outboundAssignedUserAddresses(outbound: GraphMessage | null | undefined, mailbox: string): string[] {
+  const box = mailboxAddress(mailbox);
+  const seen = new Set<string>();
+  const addresses: string[] = [];
+  for (const list of [outbound?.toRecipients, outbound?.ccRecipients, outbound?.bccRecipients]) {
+    for (const recipient of list || []) {
+      const address = String(recipient.emailAddress?.address || "").trim().toLowerCase();
+      if (!address || address === box || seen.has(address)) continue;
+      seen.add(address);
+      addresses.push(address);
+    }
+  }
+  return addresses;
+}
+
+/**
+ * correspondence@ outbound assigned to this user: explicit Reply-To, or To/Cc/Bcc when Reply-To
+ * names no other analyst (only blank / shared mailbox).
+ */
+function userOwnsOriginalOutbound(outbound: GraphMessage | null | undefined, emails: string[], mailbox: string): boolean {
+  if (!isOriginalMailboxOutbound(outbound, mailbox)) return false;
+  if (originalReplyToMatchesUser(outbound, emails, mailbox)) return true;
+  const replyHumans = humanReplyToAddresses(outbound, mailbox);
+  if (replyHumans.length) return false;
+  const box = mailboxAddress(mailbox);
+  const wanted = new Set(parseRecipientEmails(emails));
+  wanted.delete(box);
+  return outboundAssignedUserAddresses(outbound, mailbox).some((address) => wanted.has(address));
+}
+
 /** correspondence@ outbound whose Reply-To is this user. Blank replyTo is not a match. */
 function isCandidateOriginalForUser(outbound: GraphMessage | null | undefined, emails: string[], mailbox: string): boolean {
-  return isOriginalMailboxOutbound(outbound, mailbox) && originalReplyToMatchesUser(outbound, emails, mailbox);
+  return userOwnsOriginalOutbound(outbound, emails, mailbox);
 }
 
 function replyToSearchKql(emails: string[], extraSearch = ""): string {
@@ -898,9 +985,10 @@ async function listSentItemsByReplyTo(
   const started = Date.now();
   let items = dedupeMessages(seed);
   let link = nextLink;
-  let pages = items.length ? 1 : 0;
-  let matches = countReplyToMatches(items, mailbox, emails);
+  let pages = items.length ? Math.max(1, Math.ceil(items.length / SENT_LIST_TOP)) : 0;
   const scope: GraphJobScope = generation != null && pages === 0 ? "list" : "scan";
+  items = await hydrateMissingReplyTo(mailbox, items, generation, scope, emails);
+  let matches = countReplyToMatches(items, mailbox, emails);
 
   if (!items.length) {
     const first = await withTimeout(
@@ -911,6 +999,7 @@ async function listSentItemsByReplyTo(
     items = first.value || [];
     link = first["@odata.nextLink"];
     pages = 1;
+    items = await hydrateMissingReplyTo(mailbox, items, generation, scope, emails);
     matches = countReplyToMatches(items, mailbox, emails);
     if (matches > 0) await onProgress?.(items);
   }
@@ -926,6 +1015,7 @@ async function listSentItemsByReplyTo(
       items = dedupeMessages([...items, ...(page.value || [])]);
       link = page["@odata.nextLink"];
       pages += 1;
+      items = await hydrateMissingReplyTo(mailbox, items, generation, "scan", emails);
       matches = countReplyToMatches(items, mailbox, emails);
       if (matches > 0) await onProgress?.(items);
     } catch (err) {
@@ -959,15 +1049,34 @@ async function getSentReplyIndexFirstPaint(
 ): Promise<SentReplyIndex> {
   const key = sentIndexKey(mailbox, emails);
   const cached = sentReplyIndexCache.get(key);
-  if (cached && Date.now() - cached.at < SENT_INDEX_TTL_MS && (cached.complete || cached.originals.length)) {
+  if (cached && Date.now() - cached.at < SENT_INDEX_TTL_MS && cached.complete && !cached.nextLink) {
     console.log("[graph] sent Reply-To index cache hit", key, cached.originals.length);
     return cached;
+  }
+  if (cached && Date.now() - cached.at < SENT_INDEX_TTL_MS && cached.nextLink && (cached.items?.length || cached.scanned)) {
+    const resumed = await listSentItemsByReplyTo(
+      mailbox,
+      emails,
+      generation,
+      cached.items || [],
+      cached.nextLink,
+    );
+    const matches = countReplyToMatches(resumed.items, mailbox, emails);
+    const index = indexFromScanned(resumed.items, mailbox, emails, {
+      complete: !resumed.nextLink,
+      nextLink: resumed.nextLink,
+    });
+    sentReplyIndexCache.set(key, index);
+    console.log(
+      `[graph] sent Reply-To index resumed scanned=${index.scanned} originals=${index.originals.length} threads=${index.convIds.length} matches=${matches}`,
+    );
+    return index;
   }
   const started = Date.now();
   const first = await listSentItemsByReplyTo(mailbox, emails, generation);
   const matches = countReplyToMatches(first.items, mailbox, emails);
   const index = indexFromScanned(first.items, mailbox, emails, {
-    complete: matches > 0 || !first.nextLink,
+    complete: !first.nextLink,
     nextLink: first.nextLink,
   });
   sentReplyIndexCache.set(key, index);
@@ -1418,6 +1527,7 @@ function continueRecipientScan(
     nextLink,
     generation,
     onListUpdate,
+    baseInbound = [],
   }: {
     inboxFolder: string;
     wanted: string[];
@@ -1428,15 +1538,19 @@ function continueRecipientScan(
     nextLink?: string;
     generation?: number;
     onListUpdate?: (page: MessagePage) => void;
+    baseInbound?: GraphMessage[];
   },
 ) {
   const key = sentIndexKey(mailbox, wanted);
   if (generation != null && activeSentScans.get(key) === generation) return;
   if (generation != null) activeSentScans.set(key, generation);
 
-  const publish = async (scanned: GraphMessage[], done: boolean) => {
+  const publish = async (scanned: GraphMessage[], done: boolean, scanNextLink?: string) => {
     assertListCurrent(generation);
-    const index = indexFromScanned(scanned, mailbox, wanted, { complete: done, nextLink: done ? undefined : nextLink });
+    const index = indexFromScanned(scanned, mailbox, wanted, {
+      complete: done && !scanNextLink,
+      nextLink: done && !scanNextLink ? undefined : scanNextLink,
+    });
     storeSentReplyIndex(mailbox, wanted, index);
     if (!index.originals.length && !done) return;
     const keep = listKeepPredicate(mailbox, {
@@ -1450,8 +1564,20 @@ function continueRecipientScan(
       includeThreadSearch: true,
     });
     assertListCurrent(generation);
-    if (!matches.length) return;
-    const page = pageFromMatches(matches, pageSize, wanted, { searching: !done });
+    const merged = dedupeMessages([...baseInbound, ...matches]);
+    if (!merged.length) {
+      if (done) {
+        onListUpdate?.({
+          value: [],
+          leftover: [],
+          hasMore: false,
+          searchedEmails: wanted,
+          searching: false,
+        });
+      }
+      return;
+    }
+    const page = pageFromMatches(merged, pageSize, wanted, { searching: false });
     console.log(
       `[graph] original outbound Reply-To ${wanted.join(", ")} sent=${index.scanned} inbox=${matches.length} threads=${index.convIds.length} kept=${page.value?.length || 0} list $top=${pageSize} $select=${INBOX_MATCH_SELECT} (no body/uniqueBody) hops=background ms=0 (do not open every inbox thread)`,
     );
@@ -1466,13 +1592,13 @@ function continueRecipientScan(
       generation,
       seedItems,
       nextLink,
-      SENT_LIST_MAX_PAGES,
-      pageSize,
+      SENT_LIST_FILL_MAX_PAGES,
+      500,
       async (partial) => {
-        await publish(partial, false);
+        await publish(partial, false, nextLink);
       },
     );
-    await publish(listed.items, true);
+    await publish(listed.items, !listed.nextLink, listed.nextLink);
   })()
     .catch((err) => {
       if (isListFetchSuperseded(err)) return;
@@ -1550,7 +1676,8 @@ async function listMessagesMatchingRecipients(
     const value = sorted.slice(0, pageSize);
     const rest = sorted.slice(pageSize);
     const scanIncomplete = !index.complete && !leftover?.length;
-    if (scanIncomplete) {
+    const needSentSearch = scanIncomplete && !value.length;
+    if (needSentSearch) {
       continueRecipientScan(mailbox, {
         inboxFolder,
         wanted,
@@ -1564,7 +1691,13 @@ async function listMessagesMatchingRecipients(
       });
     }
     logUserPage(index, 0, value.length);
-    return { value, leftover: rest, hasMore: rest.length > 0 || scanIncomplete, searchedEmails: wanted, searching: scanIncomplete };
+    return {
+      value,
+      leftover: rest,
+      hasMore: rest.length > 0 || scanIncomplete,
+      searchedEmails: wanted,
+      searching: needSentSearch,
+    };
   }
 
   const cachedStart = sentReplyIndexCache.get(key);
@@ -1623,6 +1756,67 @@ async function listMessagesMatchingRecipients(
 
   let index = sentReplyIndexCache.get(key);
   const cacheFresh = Boolean(index && Date.now() - index.at < SENT_INDEX_TTL_MS && (index.complete || index.originals.length || index.nextLink));
+
+  if (!paging) {
+    const directPromise = listInboxAddressedToUser(
+      mailbox,
+      inboxFolder,
+      wanted,
+      pageSize,
+      unread,
+      searchTerm,
+      generation,
+    );
+    if (!cacheFresh || !index) {
+      index = await getSentReplyIndexFirstPaint(mailbox, wanted, generation);
+    } else {
+      console.log("[graph] sent Reply-To index cache hit", key, index.originals.length);
+    }
+    const direct = await directPromise;
+    await pullInbox(index, true);
+    inbound = dedupeMessages([...direct.value, ...inbound]);
+    const pendingConvIds = (index.convIds || []).filter((id) => !fetchedConvIds.has(id));
+    const scanIncomplete = !index.complete || Boolean(index.nextLink) || pendingConvIds.length > 0;
+    const filled = {
+      ...index,
+      complete: !scanIncomplete,
+      pendingConvIds,
+      hydratedConvIds: [...fetchedConvIds],
+    };
+    storeSentReplyIndex(mailbox, wanted, filled);
+    const mergedSorted = sortNewestReceived(inbound);
+    const kept = pageFromMatches(mergedSorted, pageSize, wanted, {
+      searching: false,
+      hasMore: mergedSorted.length > pageSize || direct.hasMore || scanIncomplete,
+    });
+    const needSentSearch = scanIncomplete && !(kept.value?.length);
+    if (needSentSearch) {
+      kept.searching = true;
+    }
+    rememberServedInbound(mailbox, wanted, (kept.value || []).map((message) => message.id));
+    logUserPage(
+      filled,
+      inbound.length,
+      kept.value?.length || 0,
+      ` direct=${direct.value.length} hops=${direct.hops}${needSentSearch ? " sent-search" : ""}`,
+    );
+    if (needSentSearch) {
+      continueRecipientScan(mailbox, {
+        inboxFolder,
+        wanted,
+        pageSize,
+        unread,
+        searchTerm,
+        seedItems: index.items || [],
+        nextLink: index.nextLink,
+        generation,
+        onListUpdate,
+        baseInbound: dedupeMessages([...direct.value, ...direct.leftover, ...inbound]),
+      });
+    }
+    return kept;
+  }
+
   if (cacheFresh && index) {
     console.log("[graph] sent Reply-To index cache hit", key, index.originals.length);
     await pullInbox(index);
@@ -1645,9 +1839,7 @@ async function listMessagesMatchingRecipients(
     }
   }
 
-  if (cacheFresh && index && inbound.length < pageSize) {
-    /* keep scanning below from the cached nextLink */
-  } else if (!cacheFresh) {
+  if (!cacheFresh) {
     index = indexFromScanned([], mailbox, wanted, { complete: false });
   }
 
@@ -1656,7 +1848,7 @@ async function listMessagesMatchingRecipients(
   let sentLink = nextLink || (cacheFresh ? index.nextLink : undefined);
   let scanned = index.items || [];
 
-  while (inbound.length < pageSize && pages < SENT_LIST_FILL_MAX_PAGES && (pages === 0 || sentLink)) {
+  while (inbound.length < pageSize && pages < SENT_LIST_MAX_PAGES && (pages === 0 || sentLink)) {
     assertListCurrent(generation);
     try {
       const more = await withTimeout(

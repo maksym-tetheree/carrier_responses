@@ -24,7 +24,7 @@ import {
 import { buildSendReplyToRecipients, formatSendReplyToLine } from "./replyTo";
 import { buildCondataSignatureHtml } from "./signature";
 import type { GraphMessage, Recipient } from "./types";
-import { fetchCrmUserSignatureById, formatUnknownError, type ZohoCrmUser } from "./zoho";
+import { fetchCrmUserSignatureById, formatUnknownError, updateFollowUpDateForDeals, type ZohoCrmUser } from "./zoho";
 
 type WizardStep = 1 | 2 | 3 | 4;
 type SendSidebarView = "drafts" | "sent";
@@ -423,6 +423,7 @@ export default function SendEmailTab({ mailbox, user, onSent }: Props) {
     const html = bodyPlainToSendHtml(bodyPlain, signatureBlock);
     const files = attachments.filter((item) => item.contentBytes && item.name);
     const subjectLine = subject.trim() || defaultSubject(rows, carrierName);
+    const claimsForFollowUp = [...rows];
     setSending(true);
     try {
       const result = await api.sendComposeEmail(mailbox, {
@@ -433,12 +434,23 @@ export default function SendEmailTab({ mailbox, user, onSent }: Props) {
         replyTo: replyToFromUserLine(user, mailbox, replyToLine),
         attachments: files,
       });
+      const followUp = await updateFollowUpDateForDeals({
+        dealIds: claimsForFollowUp.map((row) => row.dealId),
+        claimNumbers: claimsForFollowUp.map((row) => row.number),
+      });
       onSent?.(result.message);
       setSentReloadKey((value) => value + 1);
       if (result.message?.id) {
         setSentMessages((current) => [result.message!, ...current.filter((item) => item.id !== result.message!.id)]);
       }
-      setSendSuccess(`Email sent${subjectLine ? `: ${subjectLine}` : ""}.`);
+      let successMsg = `Email sent${subjectLine ? `: ${subjectLine}` : ""}.`;
+      if (followUp.updated.length) {
+        successMsg += ` Follow-up date set on ${followUp.updated.length} claim${followUp.updated.length === 1 ? "" : "s"} (${followUp.date}).`;
+      } else if (claimsForFollowUp.length) {
+        successMsg += " Warning: Follow-up date could not be confirmed on the Deal(s).";
+        console.warn("Send Email Follow_Up_Date", followUp);
+      }
+      setSendSuccess(successMsg);
       setSidebarView("drafts");
       setRows([]);
       setClaimInput("");

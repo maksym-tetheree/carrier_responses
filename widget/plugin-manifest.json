@@ -1,7 +1,7 @@
 {
   "locale": "en",
   "service": "CRM",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "storage": false,
   "whiteListedDomains": [
     "https://live.zwidgets.com",

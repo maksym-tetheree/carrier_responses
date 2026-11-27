@@ -929,7 +929,7 @@ export default function App() {
     setLoading(true);
     setError(null);
     setErrorDetails("");
-    setListSearching(Boolean(selectedUser));
+    setListSearching(false);
 
     const applyPage = (page: number, data: api.MessageListPage) => {
       const snap: PageSnapshot = {
@@ -1696,7 +1696,7 @@ export default function App() {
               <span>{mailFolder === "archive" ? "Updating archive…" : "Updating inbox…"}</span>
             </div>
           )}
-          {listSearching && !loading && (
+          {listSearching && !loading && listMessages.length === 0 && (
             <div className="list-loading-banner" role="status" aria-live="polite">
               <span className="spinner" aria-hidden="true" />
               <span>Searching Sent Items for Reply-To…</span>

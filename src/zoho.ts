@@ -4636,6 +4636,72 @@ async function dealFieldsApplied(recordId: string, fields: Record<string, unknow
   return false;
 }
 
+function followUpDateOnDeal(record: Record<string, unknown> | null | undefined): string {
+  if (!record) return "";
+  const raw = record.Follow_Up_Date ?? record.follow_up_date;
+  if (raw == null || raw === "") return "";
+  return String(raw).trim().slice(0, 10);
+}
+
+async function followUpDateApplied(recordId: string, expected: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const record = await getCrmModuleRecord("Deals", recordId);
+    if (record && followUpDateOnDeal(record) === expected) return true;
+    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  return false;
+}
+
+export type FollowUpDateUpdateResult = {
+  date: string;
+  updated: string[];
+  failed: { id: string; reason: string }[];
+  unverified: string[];
+};
+
+/** Set Deals.Follow_Up_Date to today on each Deal (by id or claim number), then read back to verify. */
+export async function updateFollowUpDateForDeals(options: {
+  dealIds?: Array<string | null | undefined>;
+  claimNumbers?: Array<string | null | undefined>;
+} = {}): Promise<FollowUpDateUpdateResult> {
+  const today = todayIsoDate();
+  const ids = new Set<string>();
+  for (const id of options.dealIds || []) {
+    const next = String(id || "").trim();
+    if (next) ids.add(next);
+  }
+  for (const claim of options.claimNumbers || []) {
+    const num = String(claim || "").trim();
+    if (!num) continue;
+    try {
+      const id = await dealIdFromClaimNumber(num);
+      if (id) ids.add(id);
+    } catch (err) {
+      console.warn("[zoho] Follow_Up_Date deal lookup failed", num, err);
+    }
+  }
+  const updated: string[] = [];
+  const failed: { id: string; reason: string }[] = [];
+  const unverified: string[] = [];
+  for (const dealId of ids) {
+    try {
+      await updateDealRecord(dealId, { Follow_Up_Date: today });
+      const ok = await followUpDateApplied(dealId, today);
+      if (ok) updated.push(dealId);
+      else unverified.push(dealId);
+    } catch (err: unknown) {
+      failed.push({ id: dealId, reason: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  console.log("[zoho] Follow_Up_Date batch", today, {
+    deals: ids.size,
+    updated: updated.length,
+    failed: failed.length,
+    unverified: unverified.length,
+  });
+  return { date: today, updated, failed, unverified };
+}
+
 export async function updateDealRecord(
   id: string,
   fields: Record<string, unknown>,
@@ -4651,37 +4717,32 @@ export async function updateDealRecord(
   return result;
 }
 
-/** After a send from the widget: set Deals.Follow_Up_Date on the current claim. */
+/** After a send from the widget: set Deals.Follow_Up_Date on the current claim (verified). */
 export async function updateCurrentDealFollowUpDate(options: {
   claimNumber?: string;
   claimDealIds?: string[];
 } = {}): Promise<string | null> {
   let dealId = String(getRelatedListDealId() || "").trim();
-  if (!dealId) {
-    for (const id of options.claimDealIds || []) {
-      const next = String(id || "").trim();
-      if (next) {
-        dealId = next;
-        break;
-      }
-    }
-  }
+  const extraIds = [...(options.claimDealIds || [])].map((id) => String(id || "").trim()).filter(Boolean);
+  if (!dealId && extraIds.length) dealId = extraIds[0];
   if (!dealId) {
     rememberRelatedListDeal(widgetPageContext?.entityId || "");
     dealId = String(getRelatedListDealId() || "").trim();
   }
-  if (!dealId && options.claimNumber) {
-    dealId = await dealIdFromClaimNumber(options.claimNumber);
-  }
-  if (!dealId) {
-    console.warn("Follow_Up_Date skipped: no current Deal id");
+  const result = await updateFollowUpDateForDeals({
+    dealIds: dealId ? [dealId, ...extraIds] : extraIds,
+    claimNumbers: options.claimNumber ? [options.claimNumber] : [],
+  });
+  const primary = dealId && result.updated.includes(dealId) ? dealId : result.updated[0] || dealId || null;
+  if (primary) rememberRelatedListDeal(primary);
+  if (!result.updated.length && !result.failed.length) {
+    console.warn("Follow_Up_Date skipped: no Deal id");
     return null;
   }
-  const today = todayIsoDate();
-  await updateDealRecord(dealId, { Follow_Up_Date: today });
-  rememberRelatedListDeal(dealId);
-  console.log("[zoho] Follow_Up_Date", today, dealId);
-  return dealId;
+  if (result.unverified.length || result.failed.length) {
+    console.warn("[zoho] Follow_Up_Date partial", result);
+  }
+  return primary;
 }
 
 function extractCreatedId(result: unknown): string {
