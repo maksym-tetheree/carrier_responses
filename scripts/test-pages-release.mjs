@@ -61,9 +61,13 @@ if (!/Do not use zdbconnection|GRAPH_PROXY_REQUIRED|cannot use CONNECTION\.invok
   fail("widget.js must block zdbconnection on external hosting");
 } else ok("widget blocks zdbconnection");
 
-if (!/Pages CRM proxy|\/crm\//.test(widget)) {
-  fail("widget.js must support Pages CRM proxy");
-} else ok("widget pages CRM proxy");
+if (
+  !/Pages CRM proxy/.test(widget) &&
+  !/Open this app in a Zoho CRM web tab/.test(widget) &&
+  !/crm-http/.test(widget)
+) {
+  fail("widget.js must support Pages CRM proxy or CRM.HTTP in iframe");
+} else ok("widget CRM transport");
 
 if (!/actions\/execute/.test(widget)) {
   fail("widget.js must execute CRM functions for Graph proxy");

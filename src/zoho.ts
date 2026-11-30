@@ -1360,10 +1360,50 @@ function invokeFailure(name: string, request: ConnectionRequest, response: unkno
 function pagesProxyEligible(request: ConnectionRequest, microsoftUrl: boolean): boolean {
   if (microsoftUrl || request.files || !/zohoapis\./i.test(request.url)) return false;
   if (!pagesApiBase()) return false;
+  /** Browser fetch to zoho-helper from a Zoho iframe is blocked (CORS / Private Network). */
+  if (inCrmWidgetFrame()) return false;
   if (skipZdbConnection()) return true;
   if (!inCrmWidgetFrame()) return true;
   const invoke = getSdk()?.CRM?.CONNECTION?.invoke;
   return typeof invoke !== "function" && !getCrmEventTrigger();
+}
+
+/** Zoho CRM external widget: CRM APIs via ZOHO.CRM.HTTP (Zoho servers), not iframe fetch to helper. */
+async function invokeCrmViaSdkHttp(request: ConnectionRequest): Promise<unknown> {
+  await initZohoWidget();
+  const method = String(request.method || "GET").toUpperCase();
+  const http = getSdk()?.CRM?.HTTP;
+  if (!http) {
+    throw Object.assign(new Error("ZOHO.CRM.HTTP is not available. Open this app in a Zoho CRM web tab."), {
+      status: 502,
+    });
+  }
+  const url = request.url;
+  const payload =
+    pagesProxyJson(request) ??
+    (typeof request.parameters === "object" && request.parameters && !Array.isArray(request.parameters)
+      ? (request.parameters as Record<string, unknown>)
+      : undefined);
+  const call = async (fn: unknown, label: string) => {
+    if (typeof fn !== "function") throw new Error(`ZOHO.CRM.HTTP.${label} is not available.`);
+    return await (fn as (data: Record<string, unknown>) => Promise<unknown>)({
+      url,
+      ...(payload ? { params: payload } : {}),
+    });
+  };
+  try {
+    if (method === "GET") return await call(http.get, "get");
+    if (method === "POST") return await call(http.post, "post");
+    if (method === "PUT") return await call(http.put, "put");
+    if (method === "PATCH") return await call(http.patch, "patch");
+    throw new Error(`ZOHO.CRM.HTTP does not support ${method}.`);
+  } catch (err) {
+    if (isGraphHopTimeout(err)) throw err;
+    throw Object.assign(err instanceof Error ? err : new Error(String(err)), {
+      status: asRecord(err)?.status || 502,
+      connection: "crm-http",
+    });
+  }
 }
 
 function pagesProxyJson(request: ConnectionRequest): Record<string, unknown> | undefined {
@@ -1498,6 +1538,8 @@ export async function invokeConnection(name: string, request: ConnectionRequest)
   let response: unknown;
   if (pagesProxyEligible(request, microsoftUrl)) {
     response = await invokeViaPagesProxy(name, request);
+  } else if (skipZdbConnection() && inCrmWidgetFrame() && /zohoapis\./i.test(request.url)) {
+    response = await invokeCrmViaSdkHttp(request);
   } else if (skipZdbConnection()) {
     throw new Error(
       [
@@ -3516,7 +3558,7 @@ async function executeGraphCrmProxyFunction(fn: string, args: Record<string, str
       }
     }
     for (const json of graphProxyExecuteBodies(args)) {
-      if (pagesApiBase()) {
+      if (pagesApiBase() && !inCrmWidgetFrame()) {
         try {
           const raw = await invokeViaPagesProxy("pages-crm", {
             url: executeUrl,
