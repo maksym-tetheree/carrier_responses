@@ -35,8 +35,10 @@ import {
   readWidgetUserId,
   rememberClaimDeepLink,
   takeHandoffClaim,
+  EXTERNAL_GRAPH_SETUP_BANNER,
   graphProxyFunctionName,
   pagesApiBase,
+  skipZdbConnection,
   zohoApiBase,
   workdriveConnectionName,
   zohoConnectionName,
@@ -214,6 +216,10 @@ function inCrmWidgetFrame(): boolean {
 
 async function waitForZohoConnectionReady(): Promise<void> {
   if (!inCrmWidgetFrame()) return;
+  if (skipZdbConnection()) {
+    await initZohoWidget();
+    return;
+  }
   await initZohoWidget();
   const deadline = Date.now() + 45_000;
   let invokeReadyAt = 0;
@@ -1027,8 +1033,15 @@ export function formatUnknownError(err: unknown): string {
     text = err instanceof Error && err.message ? err.message : graphHopTimeoutError("Graph hop").message;
   } else if (record?.microsoftHostBlocked === true || isMicrosoftHostBlocked(err)) {
     return GRAPH_HOST_ALLOW_BANNER;
-  } else if (record?.graphSetup === true || isConnectionMissingError(err)) {
-    return GRAPH_SETUP_BANNER;
+  } else if (record?.graphSetup === true) {
+  text =
+    err instanceof Error && err.message
+      ? err.message
+      : skipZdbConnection()
+        ? EXTERNAL_GRAPH_SETUP_BANNER
+        : GRAPH_SETUP_BANNER;
+  } else if (isConnectionMissingError(err)) {
+    return skipZdbConnection() ? EXTERNAL_GRAPH_SETUP_BANNER : GRAPH_SETUP_BANNER;
   } else if (err instanceof Error && err.message && /Zoho code:|getOrgVariable|CONNECTION\.invoke/i.test(err.message)) {
     if (isMicrosoftHostBlocked(err)) return GRAPH_HOST_ALLOW_BANNER;
     text = err.message;
@@ -1055,7 +1068,9 @@ export function formatErrorDetails(err: unknown): string {
   if (record?.corsBlocked === true) lines.push("Browser Graph: request blocked (CORS or network).");
   if (record?.microsoftHostBlocked === true || isMicrosoftHostBlocked(err)) {
     lines.push(
-      "zdbconnection could not reach login.microsoftonline.com or graph.microsoft.com. Allow those hosts on connection zdbconnection (or their HTTP connector).",
+      skipZdbConnection()
+        ? "External hosting does not use zdbconnection for Graph. Use carrier_graph_proxy in CRM."
+        : "zdbconnection could not reach login.microsoftonline.com and graph.microsoft.com. Allow those hosts on connection zdbconnection (or their HTTP connector).",
     );
   }
   if (err instanceof Error && err.message && err.message !== GRAPH_SETUP_BANNER && err.message !== GRAPH_HOST_ALLOW_BANNER) {
@@ -1343,6 +1358,7 @@ function invokeFailure(name: string, request: ConnectionRequest, response: unkno
 function pagesProxyEligible(request: ConnectionRequest, microsoftUrl: boolean): boolean {
   if (microsoftUrl || request.files || !/zohoapis\./i.test(request.url)) return false;
   if (!pagesApiBase()) return false;
+  if (skipZdbConnection()) return true;
   if (!inCrmWidgetFrame()) return true;
   const invoke = getSdk()?.CRM?.CONNECTION?.invoke;
   return typeof invoke !== "function" && !getCrmEventTrigger();
@@ -1424,6 +1440,16 @@ async function invokeViaPagesProxy(name: string, request: ConnectionRequest): Pr
 
 export async function invokeConnection(name: string, request: ConnectionRequest): Promise<unknown> {
   const microsoftUrl = /graph\.microsoft\.com|login\.microsoftonline\.com/i.test(request.url);
+  if (microsoftUrl && skipZdbConnection()) {
+    throw Object.assign(
+      new Error(
+        graphProxyFunctionName()
+          ? `Microsoft Graph must use CRM function ${graphProxyFunctionName()}, not zdbconnection.`
+          : EXTERNAL_GRAPH_SETUP_BANNER,
+      ),
+      { graphSetup: true },
+    );
+  }
   if (!microsoftUrl && /zohoapis\./i.test(request.url) && /msgraph/i.test(name)) {
     throw new Error('Do not use msgraph for Zoho CRM data. Deals search uses CONNECTION.invoke("zdbconnection").');
   }
@@ -1470,6 +1496,14 @@ export async function invokeConnection(name: string, request: ConnectionRequest)
   let response: unknown;
   if (pagesProxyEligible(request, microsoftUrl)) {
     response = await invokeViaPagesProxy(name, request);
+  } else if (skipZdbConnection()) {
+    throw new Error(
+      [
+        "External hosting cannot use CONNECTION.invoke(zdbconnection).",
+        `Configure __CARRIER_PAGES_API__ for CRM API calls, or enable ZOHO.CRM.HTTP for this request.`,
+        `Request: ${request.method || "GET"} ${safeRequestUrl(request.url)}`,
+      ].join("\n"),
+    );
   } else {
     if (inCrmWidgetFrame()) {
       await waitForZohoConnectionReady();
@@ -3320,6 +3354,16 @@ let cachedAzureJwt = "";
 let cachedAzureExpiresAt = 0;
 
 async function getAzureAccessToken(): Promise<string> {
+  if (graphProxyFunctionName() || skipZdbConnection()) {
+    throw Object.assign(
+      new Error(
+        graphProxyFunctionName()
+          ? `Graph token must be minted in CRM (${graphProxyFunctionName()}), not in the browser.`
+          : EXTERNAL_GRAPH_SETUP_BANNER,
+      ),
+      { graphSetup: true, code: "GRAPH_PROXY_REQUIRED" },
+    );
+  }
   if (cachedAzureJwt && isAzureJwt(cachedAzureJwt) && cachedAzureExpiresAt > Date.now() + 15_000) {
     return cachedAzureJwt;
   }
@@ -3419,7 +3463,8 @@ function unwrapCrmFunctionPayload(result: unknown): unknown {
   if (root["@odata.context"] != null || Array.isArray(root.value)) return root;
   const err = asRecord(root.error);
   if (err?.code) {
-    throw Object.assign(new Error(String(err.message || err.code)), { graph: err, code: err.code });
+    const graphSetup = /GRAPH_VAR_MISSING|TOKEN_FAILED|GRAPH_PROXY/i.test(String(err.code));
+    throw Object.assign(new Error(String(err.message || err.code)), { graph: err, code: err.code, graphSetup });
   }
   const details = asRecord(root.details) || asRecord(root.Details);
   const output = details?.output ?? details?.Output ?? root.output ?? root.Output;
@@ -3438,49 +3483,62 @@ function unwrapCrmFunctionPayload(result: unknown): unknown {
   return root;
 }
 
-async function invokeGraphCrmProxy(graphUrl: string, method: string): Promise<unknown> {
-  const fn = graphProxyFunctionName();
-  if (!fn) {
-    throw Object.assign(new Error("Graph CRM proxy function is not configured."), { graphSetup: true });
-  }
-  const args = { httpMethod: String(method || "GET").toUpperCase(), graphUrl: String(graphUrl || "").trim() };
-  await initZohoWidget();
+function graphProxyExecuteBodies(args: Record<string, string>): Array<Record<string, unknown>> {
+  return [{ arguments: args }, { parameters: args }, { parameters: { arguments: args } }];
+}
 
+async function executeGraphCrmProxyFunction(fn: string, args: Record<string, string>): Promise<unknown> {
+  await initZohoWidget();
   const executeFn = getSdk()?.CRM?.FUNCTIONS?.execute;
   if (typeof executeFn === "function") {
     try {
       const raw = await executeFn(fn, { arguments: args });
       return unwrapCrmFunctionPayload(raw);
     } catch (err) {
-      console.warn("FUNCTIONS.execute graph proxy failed; trying HTTP / CONNECTION", redactSecrets(err));
+      console.warn("FUNCTIONS.execute graph proxy failed; trying HTTP / Pages CRM", redactSecrets(err));
     }
   }
 
-  const bodies: Array<Record<string, unknown>> = [
-    { parameters: args },
-    { parameters: { arguments: args } },
-    { jsonBody: { arguments: args } },
-  ];
   let last: unknown;
   for (const version of ["v7", "v2"] as const) {
     const executeUrl = `${zohoApiBase()}/crm/${version}/functions/${encodeURIComponent(fn)}/actions/execute`;
     const httpPost = getSdk()?.CRM?.HTTP?.post;
     if (typeof httpPost === "function") {
-      try {
-        const raw = await httpPost({ url: executeUrl, params: { arguments: args } });
-        return unwrapCrmFunctionPayload(raw);
-      } catch (err) {
-        last = err;
+      for (const params of [{ arguments: args }, args]) {
+        try {
+          const raw = await httpPost({ url: executeUrl, params });
+          return unwrapCrmFunctionPayload(raw);
+        } catch (err) {
+          last = err;
+        }
       }
     }
-    for (const extra of bodies) {
+    for (const json of graphProxyExecuteBodies(args)) {
+      if (pagesApiBase()) {
+        try {
+          const raw = await invokeViaPagesProxy("pages-crm", {
+            url: executeUrl,
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            jsonBody: json,
+          });
+          return unwrapCrmFunctionPayload(raw);
+        } catch (err) {
+          last = err;
+        }
+      }
+      if (skipZdbConnection()) continue;
       try {
-        const raw = await invokeConnection(zohoConnectionName(), {
-          url: executeUrl,
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          ...extra,
-        });
+        const raw = await dispatchConnectionInvoke(
+          zohoConnectionName(),
+          {
+            url: executeUrl,
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            parameters: json,
+          },
+          getSdk()?.CRM?.CONNECTION?.invoke,
+        );
         return unwrapCrmFunctionPayload(raw);
       } catch (err) {
         last = err;
@@ -3497,6 +3555,37 @@ async function invokeGraphCrmProxy(graphUrl: string, method: string): Promise<un
   throw Object.assign(new Error(message), { graphSetup: true });
 }
 
+async function invokeGraphCrmProxy(graphUrl: string, method: string): Promise<unknown> {
+  const fn = graphProxyFunctionName();
+  if (!fn) {
+    throw Object.assign(new Error("Graph CRM proxy function is not configured."), { graphSetup: true });
+  }
+  const args = { httpMethod: String(method || "GET").toUpperCase(), graphUrl: String(graphUrl || "").trim() };
+  return executeGraphCrmProxyFunction(fn, args);
+}
+
+function bytesFromGraphProxyPayload(data: unknown): Uint8Array | null {
+  if (data instanceof Uint8Array) return data;
+  if (typeof data === "string") {
+    const trimmed = data.trim();
+    if (!trimmed || trimmed.startsWith("{") || trimmed.startsWith("[")) return null;
+    return new TextEncoder().encode(data);
+  }
+  const rec = asRecord(data);
+  const encoded = rec && (rec.contentBytes || rec.content || rec.value);
+  if (typeof encoded === "string" && encoded.length) {
+    try {
+      const binary = atob(encoded.replace(/\s+/g, ""));
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      return bytes;
+    } catch {
+      return new TextEncoder().encode(encoded);
+    }
+  }
+  return null;
+}
+
 /**
  * Mail path: ZOHO.CRM.API.getOrgVariable("graph") → Azure client-credentials JWT → Graph.
  * External hosting: CRM function in config (__CARRIER_GRAPH_FUNCTION__) → Deluge invokeurl Graph.
@@ -3509,8 +3598,11 @@ export async function invokeGraph(request: ConnectionRequest): Promise<unknown> 
     throw new Error("invokeGraph is only for Microsoft Graph URLs.");
   }
   const method = request.method || "GET";
-  if (graphProxyFunctionName() && !request.binaryResponse) {
+  if (graphProxyFunctionName()) {
     return invokeGraphCrmProxy(url, method);
+  }
+  if (skipZdbConnection()) {
+    throw Object.assign(new Error(EXTERNAL_GRAPH_SETUP_BANNER), { graphSetup: true });
   }
   const token = await getAzureAccessToken();
   const browser = await graphFetchBrowser(url, method, token, request.body);
@@ -3522,6 +3614,15 @@ export async function invokeGraph(request: ConnectionRequest): Promise<unknown> 
 export async function invokeGraphRaw(url: string): Promise<Uint8Array> {
   if (!/graph\.microsoft\.com/i.test(url)) {
     throw new Error("invokeGraph is only for Microsoft Graph URLs.");
+  }
+  if (graphProxyFunctionName()) {
+    const payload = await invokeGraphCrmProxy(url, "GET");
+    const bytes = bytesFromGraphProxyPayload(payload);
+    if (bytes) return bytes;
+    throw new Error("Could not download the email as .eml.");
+  }
+  if (skipZdbConnection()) {
+    throw Object.assign(new Error(EXTERNAL_GRAPH_SETUP_BANNER), { graphSetup: true });
   }
   const token = await getAzureAccessToken();
   try {

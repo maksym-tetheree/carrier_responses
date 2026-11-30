@@ -19,6 +19,7 @@ declare global {
     __CARRIER_ZOHO_CRM_UI__?: string;
     __CARRIER_WEB_TAB__?: string;
     __CARRIER_WIDGET_MODE__?: string;
+    __CARRIER_SKIP_ZDBCONNECTION__?: string;
     ZOHO?: {
       embeddedApp?: {
         on: (event: string, handler: (data?: unknown) => void) => void;

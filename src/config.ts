@@ -112,6 +112,19 @@ export function pagesApiBase(): string {
   return trimSlash(windowConfig("__CARRIER_PAGES_API__") || "");
 }
 
+/** External widget hosting: never CONNECTION.invoke(zdbconnection); Graph via Deluge proxy only. */
+export function skipZdbConnection(): boolean {
+  if (windowConfig("__CARRIER_SKIP_ZDBCONNECTION__")) return true;
+  if (pagesApiBase()) return true;
+  const mode = windowConfig("__CARRIER_WIDGET_MODE__");
+  if (/^(pages|external|github)$/i.test(mode)) return true;
+  if (typeof location !== "undefined" && /\.github\.io$/i.test(location.hostname)) return true;
+  return false;
+}
+
+export const EXTERNAL_GRAPH_SETUP_BANNER =
+  "Mail could not load from Microsoft Graph. On external hosting use standalone CRM function carrier_graph_proxy and org variable graph (tenant_id, client_id, client_secret, scope, grant_type). Do not use zdbconnection for Graph.";
+
 /** Zoho appends `user_id` on the hosted web tab when configured — read from the query string only. */
 export function readWidgetUserId(): string {
   if (typeof window === "undefined") return "";

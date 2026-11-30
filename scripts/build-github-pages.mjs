@@ -78,6 +78,20 @@ if (!/window\.__CARRIER_GRAPH_FUNCTION__\s*=\s*"carrier_graph_proxy"/.test(confi
     (line) => `${line}\nwindow.__CARRIER_GRAPH_FUNCTION__ = "carrier_graph_proxy";`,
   );
 }
+configText = configText.replace(
+  /window\.__CARRIER_ZOHO_CONNECTION__\s*=\s*"[^"]*";/,
+  'window.__CARRIER_ZOHO_CONNECTION__ = "";',
+);
+configText = configText.replace(
+  /window\.__CARRIER_WIDGET_MODE__\s*=\s*"[^"]*";/,
+  'window.__CARRIER_WIDGET_MODE__ = "pages";',
+);
+if (!/__CARRIER_SKIP_ZDBCONNECTION__/.test(configText)) {
+  configText = configText.replace(
+    /window\.__CARRIER_WIDGET_MODE__\s*=\s*"pages";/,
+    'window.__CARRIER_WIDGET_MODE__ = "pages";\nwindow.__CARRIER_SKIP_ZDBCONNECTION__ = "1";',
+  );
+}
 fs.writeFileSync(configPath, configText);
 
 const translationsSrc = path.join(dist, "translations", "en.json");
