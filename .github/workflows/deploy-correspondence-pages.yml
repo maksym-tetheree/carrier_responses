@@ -1,14 +1,33 @@
 name: Deploy Correspondence Widget (GitHub Pages)
 
+# Required repository secret on maksym-tetheree/carrier_responses:
+#   CORRESPONDENCE_DEPLOY_TOKEN — classic PAT with `repo` scope (push to correspondence main).
+# Optional: PAGES_API_BASE — overrides default in scripts/build-github-pages.mjs.
+#
+# Create PAT: GitHub profile → Settings → Developer settings → Personal access tokens
+#   → Generate (classic) → enable `repo` → copy once → add as Actions secret.
+
 on:
   push:
     branches: [main, master]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
+      - name: Require CORRESPONDENCE_DEPLOY_TOKEN
+        env:
+          TOKEN: ${{ secrets.CORRESPONDENCE_DEPLOY_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::Add repository secret CORRESPONDENCE_DEPLOY_TOKEN on carrier_responses (classic PAT, repo scope)."
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
