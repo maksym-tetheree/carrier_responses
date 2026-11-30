@@ -42,6 +42,10 @@ fs.mkdirSync(path.join(appDir, "css"), { recursive: true });
 fs.mkdirSync(path.join(appDir, "js"), { recursive: true });
 fs.mkdirSync(path.join(appDir, "translations"), { recursive: true });
 fs.writeFileSync(path.join(site, ".nojekyll"), "");
+const workflowSrc = path.join(root, "scripts", "github-pages-workflow.yml");
+const workflowDir = path.join(site, ".github", "workflows");
+fs.mkdirSync(workflowDir, { recursive: true });
+fs.copyFileSync(workflowSrc, path.join(workflowDir, "deploy-pages.yml"));
 
 const cssSrc = path.join(root, "src", "styles.css");
 const cssDest = path.join(appDir, "css", "styles.css");
