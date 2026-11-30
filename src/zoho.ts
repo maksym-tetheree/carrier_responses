@@ -1707,7 +1707,11 @@ function parseCrmUserRow(item: unknown): CrmDirectoryUser | null {
       "",
   ).trim();
   const status = String(raw.status || raw.Status || "").trim();
-  const role = parseRoleName(raw);
+  const role = parseRoleName(
+    raw.role != null || raw.Role != null
+      ? raw
+      : { ...raw, role: raw["role.name"] ?? raw["Role.name"] },
+  );
   const aliases = collectAliasEmails(raw, email);
   return { email, name: name || email, status, role, ...(aliases.length ? { aliases } : {}) };
 }
@@ -1742,6 +1746,34 @@ function usersHaveMore(result: unknown): boolean {
   const info = asRecord(root?.info) || asRecord(root?.Info);
   if (!info) return false;
   return info.more_records === true || String(info.more_records).toLowerCase() === "true";
+}
+
+/** Active users with role via COQL (roles included when REST $fields is blocked). */
+async function fetchCrmUsersViaCoql(): Promise<CrmDirectoryUser[]> {
+  const select_query =
+    "select id, email, full_name, status, role.name from users where status='active' limit 200";
+  const collected: CrmDirectoryUser[] = [];
+  const seen = new Set<string>();
+  for (const version of ["v5", "v2", "v6"] as const) {
+    try {
+      const result = await invokeConnection(zohoConnectionName(), {
+        url: `${zohoApiBase()}/crm/${version}/coql`,
+        method: "POST",
+        jsonBody: { select_query },
+        parameters: { select_query },
+      });
+      for (const user of extractCrmUsers(result)) {
+        const key = user.email.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        collected.push(user);
+      }
+      if (collected.length) return collected;
+    } catch (error) {
+      console.warn(`COQL users failed (${version})`, error);
+    }
+  }
+  return collected;
 }
 
 /** Zoho CRM Users only. Never Microsoft Graph. */
@@ -1782,6 +1814,7 @@ async function fetchCrmUsersViaSdk(): Promise<CrmDirectoryUser[]> {
 export async function fetchCrmUsers(): Promise<CrmDirectoryUser[]> {
   /** CONNECTION GET includes role in $fields; SDK getAllUsers often omits role (→ empty dropdown). */
   const attempts: Array<() => Promise<CrmDirectoryUser[]>> = [
+    () => fetchCrmUsersViaCoql(),
     () => fetchCrmUsersViaConnection("/crm/v2/users"),
     () => fetchCrmUsersViaConnection("/crm/v3/users"),
     () => fetchCrmUsersViaSdk(),
@@ -3410,29 +3443,58 @@ async function invokeGraphCrmProxy(graphUrl: string, method: string): Promise<un
   if (!fn) {
     throw Object.assign(new Error("Graph CRM proxy function is not configured."), { graphSetup: true });
   }
-  const executeUrl = `${zohoApiBase()}/crm/v2/functions/${encodeURIComponent(fn)}/actions/execute`;
   const args = { httpMethod: String(method || "GET").toUpperCase(), graphUrl: String(graphUrl || "").trim() };
+  await initZohoWidget();
+
+  const executeFn = getSdk()?.CRM?.FUNCTIONS?.execute;
+  if (typeof executeFn === "function") {
+    try {
+      const raw = await executeFn(fn, { arguments: args });
+      return unwrapCrmFunctionPayload(raw);
+    } catch (err) {
+      console.warn("FUNCTIONS.execute graph proxy failed; trying HTTP / CONNECTION", redactSecrets(err));
+    }
+  }
+
   const bodies: Array<Record<string, unknown>> = [
     { parameters: args },
     { parameters: { arguments: args } },
     { jsonBody: { arguments: args } },
   ];
   let last: unknown;
-  for (const extra of bodies) {
-    try {
-      const raw = await invokeConnection(zohoConnectionName(), {
-        url: executeUrl,
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        ...extra,
-      });
-      return unwrapCrmFunctionPayload(raw);
-    } catch (err) {
-      last = err;
+  for (const version of ["v7", "v2"] as const) {
+    const executeUrl = `${zohoApiBase()}/crm/${version}/functions/${encodeURIComponent(fn)}/actions/execute`;
+    const httpPost = getSdk()?.CRM?.HTTP?.post;
+    if (typeof httpPost === "function") {
+      try {
+        const raw = await httpPost({ url: executeUrl, params: { arguments: args } });
+        return unwrapCrmFunctionPayload(raw);
+      } catch (err) {
+        last = err;
+      }
+    }
+    for (const extra of bodies) {
+      try {
+        const raw = await invokeConnection(zohoConnectionName(), {
+          url: executeUrl,
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          ...extra,
+        });
+        return unwrapCrmFunctionPayload(raw);
+      } catch (err) {
+        last = err;
+      }
     }
   }
-  if (last) throw last;
-  throw new Error("Graph CRM proxy invoke failed.");
+  const message = `CRM function ${fn} could not run. Paste widget/deluge/${fn}.dg into Zoho (Standalone) and ensure org variable graph is set.`;
+  if (last) {
+    throw Object.assign(last instanceof Error ? last : new Error(String(last)), {
+      graphSetup: true,
+      message: last instanceof Error && last.message ? last.message : message,
+    });
+  }
+  throw Object.assign(new Error(message), { graphSetup: true });
 }
 
 /**
@@ -3447,13 +3509,8 @@ export async function invokeGraph(request: ConnectionRequest): Promise<unknown> 
     throw new Error("invokeGraph is only for Microsoft Graph URLs.");
   }
   const method = request.method || "GET";
-  if (graphProxyFunctionName() && method === "GET" && !request.binaryResponse) {
-    try {
-      return await invokeGraphCrmProxy(url, method);
-    } catch (err) {
-      if (isGraphVarMissing(err)) throw err;
-      console.warn("Graph CRM proxy failed; falling back to org-variable + zdbconnection", redactSecrets(err));
-    }
+  if (graphProxyFunctionName() && !request.binaryResponse) {
+    return invokeGraphCrmProxy(url, method);
   }
   const token = await getAzureAccessToken();
   const browser = await graphFetchBrowser(url, method, token, request.body);
