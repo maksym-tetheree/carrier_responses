@@ -78,6 +78,11 @@ export function graphConnectionName(): string {
   return windowConfig("__CARRIER_GRAPH_CONNECTION__") || DEFAULT_GRAPH_CONNECTION;
 }
 
+/** CRM standalone function API name for Graph (external hosting). Set in Pages config.js only. */
+export function graphProxyFunctionName(): string {
+  return windowConfig("__CARRIER_GRAPH_FUNCTION__");
+}
+
 export function zohoConnectionName(): string {
   return windowConfig("__CARRIER_ZOHO_CONNECTION__") || DEFAULT_ZOHO_CONNECTION;
 }

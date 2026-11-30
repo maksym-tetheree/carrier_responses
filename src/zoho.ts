@@ -35,6 +35,7 @@ import {
   readWidgetUserId,
   rememberClaimDeepLink,
   takeHandoffClaim,
+  graphProxyFunctionName,
   pagesApiBase,
   zohoApiBase,
   workdriveConnectionName,
@@ -1779,17 +1780,12 @@ async function fetchCrmUsersViaSdk(): Promise<CrmDirectoryUser[]> {
  * Fallback: v3, then ZOHO.CRM.API.getAllUsers({ Type: "ActiveUsers" }).
  */
 export async function fetchCrmUsers(): Promise<CrmDirectoryUser[]> {
-  const attempts: Array<() => Promise<CrmDirectoryUser[]>> = inCrmWidgetFrame()
-    ? [
-        () => fetchCrmUsersViaSdk(),
-        () => fetchCrmUsersViaConnection("/crm/v2/users"),
-        () => fetchCrmUsersViaConnection("/crm/v3/users"),
-      ]
-    : [
-        () => fetchCrmUsersViaConnection("/crm/v2/users"),
-        () => fetchCrmUsersViaConnection("/crm/v3/users"),
-        () => fetchCrmUsersViaSdk(),
-      ];
+  /** CONNECTION GET includes role in $fields; SDK getAllUsers often omits role (→ empty dropdown). */
+  const attempts: Array<() => Promise<CrmDirectoryUser[]>> = [
+    () => fetchCrmUsersViaConnection("/crm/v2/users"),
+    () => fetchCrmUsersViaConnection("/crm/v3/users"),
+    () => fetchCrmUsersViaSdk(),
+  ];
   for (const attempt of attempts) {
     try {
       const users = await attempt();
@@ -3384,8 +3380,64 @@ async function graphFetchConnection(
   }
 }
 
+function unwrapCrmFunctionPayload(result: unknown): unknown {
+  const root = asRecord(result);
+  if (!root) return result;
+  if (root["@odata.context"] != null || Array.isArray(root.value)) return root;
+  const err = asRecord(root.error);
+  if (err?.code) {
+    throw Object.assign(new Error(String(err.message || err.code)), { graph: err, code: err.code });
+  }
+  const details = asRecord(root.details) || asRecord(root.Details);
+  const output = details?.output ?? details?.Output ?? root.output ?? root.Output;
+  if (output != null && output !== "") {
+    return typeof output === "string" ? parseMaybeJson(output) : output;
+  }
+  const body = invokeBody(root);
+  if (body != null && body !== "") {
+    const parsed = typeof body === "string" ? parseMaybeJson(body) : body;
+    const bodyErr = asRecord(asRecord(parsed)?.error);
+    if (bodyErr?.code) {
+      throw Object.assign(new Error(String(bodyErr.message || bodyErr.code)), { graph: bodyErr, code: bodyErr.code });
+    }
+    return parsed;
+  }
+  return root;
+}
+
+async function invokeGraphCrmProxy(graphUrl: string, method: string): Promise<unknown> {
+  const fn = graphProxyFunctionName();
+  if (!fn) {
+    throw Object.assign(new Error("Graph CRM proxy function is not configured."), { graphSetup: true });
+  }
+  const executeUrl = `${zohoApiBase()}/crm/v2/functions/${encodeURIComponent(fn)}/actions/execute`;
+  const args = { httpMethod: String(method || "GET").toUpperCase(), graphUrl: String(graphUrl || "").trim() };
+  const bodies: Array<Record<string, unknown>> = [
+    { parameters: args },
+    { parameters: { arguments: args } },
+    { jsonBody: { arguments: args } },
+  ];
+  let last: unknown;
+  for (const extra of bodies) {
+    try {
+      const raw = await invokeConnection(zohoConnectionName(), {
+        url: executeUrl,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        ...extra,
+      });
+      return unwrapCrmFunctionPayload(raw);
+    } catch (err) {
+      last = err;
+    }
+  }
+  if (last) throw last;
+  throw new Error("Graph CRM proxy invoke failed.");
+}
+
 /**
  * Mail path: ZOHO.CRM.API.getOrgVariable("graph") → Azure client-credentials JWT → Graph.
+ * External hosting: CRM function in config (__CARRIER_GRAPH_FUNCTION__) → Deluge invokeurl Graph.
  * Try browser fetch first (often CORS). Then zdbconnection POST token with param_type 1
  * (form body, clean URL). Graph GET with Bearer JWT. Never a CRM function or PC.
  */
@@ -3394,8 +3446,16 @@ export async function invokeGraph(request: ConnectionRequest): Promise<unknown> 
   if (!/graph\.microsoft\.com/i.test(url)) {
     throw new Error("invokeGraph is only for Microsoft Graph URLs.");
   }
-  const token = await getAzureAccessToken();
   const method = request.method || "GET";
+  if (graphProxyFunctionName() && method === "GET" && !request.binaryResponse) {
+    try {
+      return await invokeGraphCrmProxy(url, method);
+    } catch (err) {
+      if (isGraphVarMissing(err)) throw err;
+      console.warn("Graph CRM proxy failed; falling back to org-variable + zdbconnection", redactSecrets(err));
+    }
+  }
+  const token = await getAzureAccessToken();
   const browser = await graphFetchBrowser(url, method, token, request.body);
   if (browser !== undefined) return browser;
   return graphFetchConnection(url, method, token, request.body);

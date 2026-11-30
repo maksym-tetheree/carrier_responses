@@ -68,6 +68,16 @@ if (!configText.includes("__CARRIER_PAGES_API__")) {
     `window.__CARRIER_PAGES_API__ = "${pagesApi.replace(/"/g, '\\"')}";`,
   );
 }
+configText = configText.replace(
+  /window\.__CARRIER_GRAPH_FUNCTION__\s*=\s*"[^"]*";/,
+  'window.__CARRIER_GRAPH_FUNCTION__ = "carrier_graph_proxy";',
+);
+if (!/window\.__CARRIER_GRAPH_FUNCTION__\s*=\s*"carrier_graph_proxy"/.test(configText)) {
+  configText = configText.replace(
+    /window\.__CARRIER_PAGES_API__\s*=\s*"[^"]*";/,
+    (line) => `${line}\nwindow.__CARRIER_GRAPH_FUNCTION__ = "carrier_graph_proxy";`,
+  );
+}
 fs.writeFileSync(configPath, configText);
 
 const translationsSrc = path.join(dist, "translations", "en.json");
