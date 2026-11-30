@@ -1373,8 +1373,17 @@ function pagesProxyEligible(request: ConnectionRequest, microsoftUrl: boolean): 
 }
 
 /** Zoho CRM external widget: CRM APIs via ZOHO.CRM.HTTP (Zoho servers), not iframe fetch to helper. */
+function isParentWindowBridgeError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || "");
+  return /Parentwindow reference not found/i.test(msg);
+}
+
 async function invokeCrmViaSdkHttp(request: ConnectionRequest): Promise<unknown> {
-  await initZohoWidget();
+  if (inCrmWidgetFrame()) {
+    await waitForZohoConnectionReady();
+  } else {
+    await initZohoWidget();
+  }
   const method = String(request.method || "GET").toUpperCase();
   const http = getSdk()?.CRM?.HTTP;
   if (!http) {
@@ -1403,6 +1412,14 @@ async function invokeCrmViaSdkHttp(request: ConnectionRequest): Promise<unknown>
     throw new Error(`ZOHO.CRM.HTTP does not support ${method}.`);
   } catch (err) {
     if (isGraphHopTimeout(err)) throw err;
+  if (isParentWindowBridgeError(err)) {
+    throw Object.assign(
+      new Error(
+        "Zoho CRM bridge is not ready. Close Widget Testing and reopen the web tab, then Refresh.",
+      ),
+      { status: 502, connection: "crm-http", graphSetup: false },
+    );
+  }
     throw Object.assign(err instanceof Error ? err : new Error(String(err)), {
       status: asRecord(err)?.status || 502,
       connection: "crm-http",
@@ -1898,8 +1915,8 @@ export async function fetchCrmUsers(): Promise<CrmDirectoryUser[]> {
   const attempts: Array<() => Promise<CrmDirectoryUser[]>> =
     skipZdbConnection() && inCrmWidgetFrame()
       ? [
-          () => fetchCrmUsersViaCoql(),
           () => fetchCrmUsersViaSdk(),
+          () => fetchCrmUsersViaCoql(),
           () => fetchCrmUsersViaConnection("/crm/v2/users"),
           () => fetchCrmUsersViaConnection("/crm/v3/users"),
         ]
@@ -3544,7 +3561,11 @@ function graphProxyExecuteBodies(args: Record<string, string>): Array<Record<str
 }
 
 async function executeGraphCrmProxyFunction(fn: string, args: Record<string, string>): Promise<unknown> {
-  await initZohoWidget();
+  if (inCrmWidgetFrame()) {
+    await waitForZohoConnectionReady();
+  } else {
+    await initZohoWidget();
+  }
   const executeFn = getSdk()?.CRM?.FUNCTIONS?.execute;
   if (typeof executeFn === "function") {
     try {
@@ -3559,7 +3580,7 @@ async function executeGraphCrmProxyFunction(fn: string, args: Record<string, str
   for (const version of ["v7", "v2"] as const) {
     const executeUrl = `${zohoApiBase()}/crm/${version}/functions/${encodeURIComponent(fn)}/actions/execute`;
     const httpPost = getSdk()?.CRM?.HTTP?.post;
-    if (typeof httpPost === "function") {
+    if (typeof httpPost === "function" && !inCrmWidgetFrame()) {
       for (const params of [{ arguments: args }, args]) {
         try {
           const raw = await httpPost({ url: executeUrl, params });

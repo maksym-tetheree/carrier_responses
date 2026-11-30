@@ -1,7 +1,7 @@
 /**
  * Smoke test live GitHub Pages widget shell (no Zoho session).
  */
-const WIDGET_URL = "https://maksym-tetheree.github.io/correspondence/app/widget.html";
+const WIDGET_URL = `https://maksym-tetheree.github.io/correspondence/app/widget.html?probe=${Date.now()}`;
 
 function fail(msg) {
   console.error("FAIL", msg);

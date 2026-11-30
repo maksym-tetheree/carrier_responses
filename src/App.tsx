@@ -617,33 +617,31 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
-    initZohoWidget()
-      .then((user) => {
+    void (async () => {
+      try {
+        const user = await initZohoWidget();
         if (!cancelled) setZohoUser(user);
-      })
-      .catch(() => {
+      } catch {
         if (!cancelled) setZohoUser(null);
-      })
-      .finally(() => {
+      } finally {
         if (!cancelled) setZohoUserStatus("ready");
-      });
-    if (relatedList) {
-      setDirectoryReady(true);
-    } else {
-      fetchCrmUsers()
-        .then((directory) => {
-          if (cancelled) return;
-          setReplyToUsers(mergeUserDirectory(directory));
-        })
-        .catch((error) => {
-          console.warn("Could not load Zoho CRM users for the User dropdown", error);
-          if (cancelled) return;
-          setReplyToUsers([]);
-        })
-        .finally(() => {
-          if (!cancelled) setDirectoryReady(true);
-        });
-    }
+      }
+      if (relatedList) {
+        if (!cancelled) setDirectoryReady(true);
+        return;
+      }
+      try {
+        const directory = await fetchCrmUsers();
+        if (cancelled) return;
+        setReplyToUsers(mergeUserDirectory(directory));
+      } catch (error) {
+        console.warn("Could not load Zoho CRM users for the User dropdown", error);
+        if (cancelled) return;
+        setReplyToUsers([]);
+      } finally {
+        if (!cancelled) setDirectoryReady(true);
+      }
+    })();
     return () => {
       cancelled = true;
     };

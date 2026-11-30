@@ -1,6 +1,6 @@
 {
   "name": "correspondance-inbox",
-  "version": "1.6.3",
+  "version": "1.6.4",
   "private": true,
   "type": "module",
   "scripts": {
@@ -16,7 +16,8 @@
     "build:pages": "node scripts/build-github-pages.mjs",
     "test:pages-release": "node scripts/test-pages-release.mjs",
     "probe:pages-widget": "node scripts/probe-pages-widget-live.mjs",
-    "publish:pages": "npm run build:pages && npm run test:pages-release && node scripts/publish-correspondence-pages.mjs",
+    "test:widget-init-order": "node scripts/test-widget-init-order.mjs",
+    "publish:pages": "npm run build:pages && npm run test:pages-release && npm run test:widget-init-order && node scripts/publish-correspondence-pages.mjs",
     "start": "node server/index.js",
     "release:minor": "npm version minor --no-git-tag-version",
     "test:user-inbox": "node scripts/test-selected-user-match.mjs",

@@ -32,7 +32,7 @@ export const SERVICE_ORIGIN_BOOTSTRAP = `<script>
       u.searchParams.set("frameorigin", origin);
       changed = true;
     }
-    if (changed) window.location.replace(u.toString());
+    if (changed) window.history.replaceState(null, "", u.toString());
   } catch (e) {}
 })();
 </script>`;
