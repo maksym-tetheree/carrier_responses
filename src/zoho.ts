@@ -200,6 +200,24 @@ type ZohoSdk = {
 type ZsdkTrigger = (name: string, data: unknown, wait?: boolean) => Promise<unknown>;
 
 let initPromise: Promise<ZohoCrmUser | null> | null = null;
+let crmUsersBootstrapDone = false;
+const crmUsersBootstrapWaiters: Array<() => void> = [];
+
+/** External hosting: Graph (carrier_graph_proxy) runs only after Zoho CRM users lookup finishes. */
+export function markCrmUsersBootstrapDone(): void {
+  if (crmUsersBootstrapDone) return;
+  crmUsersBootstrapDone = true;
+  for (const wake of crmUsersBootstrapWaiters) wake();
+  crmUsersBootstrapWaiters.length = 0;
+}
+
+export async function waitForCrmUsersBootstrap(): Promise<void> {
+  if (crmUsersBootstrapDone) return;
+  if (isRelatedListWidget()) return;
+  await new Promise<void>((resolve) => {
+    crmUsersBootstrapWaiters.push(resolve);
+  });
+}
 let zohoPageLoadSeen = false;
 let zohoEmbeddedInitDone = false;
 const ZOHO_INIT_TIMEOUT_MS = 25_000;
@@ -1911,6 +1929,7 @@ async function fetchCrmUsersViaSdk(): Promise<CrmDirectoryUser[]> {
  * Fallback: v3, then ZOHO.CRM.API.getAllUsers({ Type: "ActiveUsers" }).
  */
 export async function fetchCrmUsers(): Promise<CrmDirectoryUser[]> {
+  try {
   /** CONNECTION GET includes role in $fields; SDK getAllUsers often omits role (→ empty dropdown). */
   const attempts: Array<() => Promise<CrmDirectoryUser[]>> =
     skipZdbConnection() && inCrmWidgetFrame()
@@ -1935,6 +1954,9 @@ export async function fetchCrmUsers(): Promise<CrmDirectoryUser[]> {
     }
   }
   return [];
+  } finally {
+    markCrmUsersBootstrapDone();
+  }
 }
 
 export type CrmUserSignatureRecord = {
@@ -3674,6 +3696,9 @@ export async function invokeGraph(request: ConnectionRequest): Promise<unknown> 
   if (!/graph\.microsoft\.com/i.test(url)) {
     throw new Error("invokeGraph is only for Microsoft Graph URLs.");
   }
+  if (skipZdbConnection() || graphProxyFunctionName()) {
+    await waitForCrmUsersBootstrap();
+  }
   const method = request.method || "GET";
   if (graphProxyFunctionName()) {
     return invokeGraphCrmProxy(url, method);
@@ -3691,6 +3716,9 @@ export async function invokeGraph(request: ConnectionRequest): Promise<unknown> 
 export async function invokeGraphRaw(url: string): Promise<Uint8Array> {
   if (!/graph\.microsoft\.com/i.test(url)) {
     throw new Error("invokeGraph is only for Microsoft Graph URLs.");
+  }
+  if (skipZdbConnection() || graphProxyFunctionName()) {
+    await waitForCrmUsersBootstrap();
   }
   if (graphProxyFunctionName()) {
     const payload = await invokeGraphCrmProxy(url, "GET");

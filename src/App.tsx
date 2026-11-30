@@ -14,7 +14,7 @@ import { pickOriginalOutbound } from "./claims";
 import { formatAiSuggestedStatus } from "./deals";
 import type { ClaimLink, GraphMessage, MailFolderId, ViewId } from "./types";
 import { buildCondataSignatureHtml } from "./signature";
-import { initZohoWidget, fetchCrmUsers, fetchCrmUserSignatureById, formatUnknownError, formatErrorDetails, isConnectionMissingError, GRAPH_SETUP_BANNER, resolveClaimFromWidgetContext, subscribeClaimDeepLink, isDealButtonPopup, openCarrierResponsesWebTab, closeZohoPopup, resizeWidgetToFullPage, resizeRelatedList, resetRelatedListHeight, listClaimThreadIdsForDeal, updateCurrentDealFollowUpDate, isCrmMessageId, type ZohoCrmUser } from "./zoho";
+import { initZohoWidget, fetchCrmUsers, markCrmUsersBootstrapDone, fetchCrmUserSignatureById, formatUnknownError, formatErrorDetails, isConnectionMissingError, GRAPH_SETUP_BANNER, resolveClaimFromWidgetContext, subscribeClaimDeepLink, isDealButtonPopup, openCarrierResponsesWebTab, closeZohoPopup, resizeWidgetToFullPage, resizeRelatedList, resetRelatedListHeight, listClaimThreadIdsForDeal, updateCurrentDealFollowUpDate, isCrmMessageId, type ZohoCrmUser } from "./zoho";
 
 type ListFilter = "all" | "unread";
 
@@ -607,13 +607,14 @@ export default function App() {
   }, [composeReplyId, zohoUser?.id]);
 
   useEffect(() => {
+    if (!usersReady) return;
     api
       .getHealth()
       .then((health) => {
         if (health.mailbox) setMailbox(health.mailbox);
       })
       .catch(() => undefined);
-  }, [reloadKey]);
+  }, [reloadKey, usersReady]);
 
   useEffect(() => {
     let cancelled = false;
@@ -627,6 +628,7 @@ export default function App() {
         if (!cancelled) setZohoUserStatus("ready");
       }
       if (relatedList) {
+        markCrmUsersBootstrapDone();
         if (!cancelled) setDirectoryReady(true);
         return;
       }
