@@ -53,9 +53,13 @@ if (/window\.__CARRIER_ZOHO_CONNECTION__\s*=\s*"zdbconnection"/.test(config)) {
   fail("config.js must not set __CARRIER_ZOHO_CONNECTION__ to zdbconnection");
 } else ok("config empty zoho connection");
 
-if (!/window\.__CARRIER_PAGES_API__\s*=\s*"https:\/\//.test(config)) {
-  fail("config.js must set __CARRIER_PAGES_API__");
-} else ok("config pages API base");
+if (/__CARRIER_PAGES_API__\s*=\s*"[^"]*zoho-helper/i.test(config)) {
+  fail("config-pages must not point __CARRIER_PAGES_API__ at zoho-helper");
+} else ok("config no zoho-helper URL");
+
+if (!/window\.__CARRIER_PAGES_API__\s*=\s*"";/.test(config)) {
+  fail("config.js must leave __CARRIER_PAGES_API__ empty (CRM via Zoho SDK)");
+} else ok("config empty pages API");
 
 if (!/Do not use zdbconnection|GRAPH_PROXY_REQUIRED|cannot use CONNECTION\.invoke\(zdbconnection\)/.test(widget)) {
   fail("widget.js must block zdbconnection on external hosting");

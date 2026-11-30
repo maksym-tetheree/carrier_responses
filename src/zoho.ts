@@ -1565,7 +1565,7 @@ export async function invokeConnection(name: string, request: ConnectionRequest)
     throw new Error(
       [
         "External hosting cannot use CONNECTION.invoke(zdbconnection).",
-        `Configure __CARRIER_PAGES_API__ for CRM API calls, or enable ZOHO.CRM.HTTP for this request.`,
+        `Open this widget in a Zoho CRM web tab so ZOHO.CRM.HTTP can run (GitHub Pages does not use zoho-helper).`,
         `Request: ${request.method || "GET"} ${safeRequestUrl(request.url)}`,
       ].join("\n"),
     );
@@ -1582,7 +1582,7 @@ export async function invokeConnection(name: string, request: ConnectionRequest)
           `Zoho CONNECTION API is not available.`,
           `CONNECTION_NAME: ${name}`,
           `Request: ${request.method || "GET"} ${safeRequestUrl(request.url)}`,
-          `Open this app in a Zoho CRM external widget web tab, or configure __CARRIER_PAGES_API__ for standalone GitHub Pages.`,
+          `Open this app in a Zoho CRM external widget web tab (SDK bridge — no zoho-helper).`,
           /msgraph/i.test(name)
             ? graphInboxSetupBanner()
             : `Create connection link name exactly ${name}.`,

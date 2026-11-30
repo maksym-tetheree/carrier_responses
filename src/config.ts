@@ -107,7 +107,7 @@ export function zohoCrmUiUrl(): string {
   return trimSlash(windowConfig("__CARRIER_ZOHO_CRM_UI__") || DEFAULT_CRM_UI);
 }
 
-/** GitHub Pages standalone: server CRM proxy (no OAuth secrets in the bundle). */
+/** Optional server CRM proxy URL (not used on GitHub Pages — CRM uses Zoho SDK in iframe). */
 export function pagesApiBase(): string {
   return trimSlash(windowConfig("__CARRIER_PAGES_API__") || "");
 }
@@ -116,7 +116,6 @@ export function pagesApiBase(): string {
 export function skipZdbConnection(): boolean {
   if (graphProxyFunctionName()) return true;
   if (windowConfig("__CARRIER_SKIP_ZDBCONNECTION__")) return true;
-  if (pagesApiBase()) return true;
   const mode = windowConfig("__CARRIER_WIDGET_MODE__");
   if (/^(pages|external|github)$/i.test(mode)) return true;
   if (typeof location !== "undefined" && /\.github\.io$/i.test(location.hostname)) return true;

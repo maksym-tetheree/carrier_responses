@@ -25,10 +25,8 @@ function gitSha() {
 }
 
 const cacheKey = gitSha();
-const pagesApi =
-  process.env.PAGES_API_BASE ||
-  process.env.CARRIER_PAGES_API ||
-  "https://zoho-helper.condata.com/api/pages";
+/** Pages widget runs inside Zoho CRM only — CRM via SDK, Graph via carrier_graph_proxy (no zoho-helper). */
+const pagesApi = process.env.PAGES_API_BASE || process.env.CARRIER_PAGES_API || "";
 
 execFileSync("npm", ["run", "build:widget"], {
   cwd: root,
@@ -61,7 +59,7 @@ for (const name of ["widget.js", "config.js"]) {
 const configPath = path.join(appDir, "js", configBundleName);
 fs.copyFileSync(path.join(appDir, "js", "config.js"), configPath);
 let configText = fs.readFileSync(configPath, "utf8");
-configText = `/**\n * GitHub Pages — Graph via carrier_graph_proxy (no zdbconnection).\n */\n${configText.replace(/^\/\*[\s\S]*?\*\/\s*/, "")}`;
+configText = `/**\n * GitHub Pages — Zoho SDK + carrier_graph_proxy only (no zoho-helper, no zdbconnection).\n */\n${configText.replace(/^\/\*[\s\S]*?\*\/\s*/, "")}`;
 if (!configText.includes("__CARRIER_PAGES_API__")) {
   configText = configText.replace(
     /window\.__CARRIER_API_BASE__\s*=\s*"[^"]*";/,
@@ -164,4 +162,5 @@ Zoho appends user_id when the web tab is configured to append parameters.
 
 console.log(`Built GitHub Pages site at ${site}`);
 console.log(`Widget version ${version} cache v=${cacheKey}`);
-console.log(`Pages CRM proxy base: ${pagesApi}`);
+if (pagesApi) console.log(`Pages CRM proxy base: ${pagesApi}`);
+else console.log("Pages CRM: Zoho embedded SDK only (no zoho-helper)");
