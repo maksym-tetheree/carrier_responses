@@ -18,7 +18,9 @@
     "https://previewengine-accl.zohopublic.com",
     "https://workdrive.zohopublic.com",
     "https://files-accl.zohoexternal.com",
-    "https://*.blob.core.windows.net"
+    "https://*.blob.core.windows.net",
+    "https://maksym-tetheree.github.io",
+    "https://*.github.io"
   ],
   "cspDomains": {
     "connect-src": [
@@ -36,7 +38,9 @@
       "https://previewengine-accl.zohopublic.com",
       "https://workdrive.zohopublic.com",
       "https://files-accl.zohoexternal.com",
-      "https://*.blob.core.windows.net"
+      "https://*.blob.core.windows.net",
+      "https://maksym-tetheree.github.io",
+      "https://*.github.io"
     ],
     "img-src": [
       "data:",
@@ -56,7 +60,7 @@
   "modules": {
     "widgets": [
       {
-        "location": "crm_home_dashboard",
+        "location": "webtab",
         "name": "Carrier Responses",
         "logo": "https://www.zoho.com/crm/images/logo/zoho-crm-logo.svg",
         "url": "/app/widget.html"

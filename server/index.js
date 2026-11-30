@@ -23,6 +23,7 @@ import {
 } from "./graph.js";
 import { discoverMailboxes, loadMailboxMessages } from "./discover.js";
 import { extractClaimNumbersFromThread, pickOriginalOutbound } from "./claims.js";
+import { forwardCrmRequest, pagesHealth } from "./pages-crm.js";
 import { getZohoAccessToken, resolveClaims, zohoConfigured } from "./zoho.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -59,6 +60,7 @@ export function isAllowedOrigin(origin) {
       host === "localhost" ||
       host === "127.0.0.1" ||
       host === "::1" ||
+      host.endsWith(".github.io") ||
       ZOHO_HOST.test(host) ||
       TUNNEL_HOST.test(host)
     );
@@ -221,6 +223,24 @@ function sendError(res, err) {
     details: err.graph || undefined,
   });
 }
+
+/** GitHub Pages widget: OAuth refresh + CRM forward (secrets in server env only). */
+app.get("/api/pages/health", async (_req, res) => {
+  try {
+    res.json(await pagesHealth());
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+app.post("/api/pages/crm", async (req, res) => {
+  try {
+    const result = await forwardCrmRequest(req.body);
+    res.status(result.ok ? 200 : result.status || 502).json(result);
+  } catch (err) {
+    sendError(res, err);
+  }
+});
 
 app.get("/api/health", async (_req, res) => {
   const cfg = envConfig();

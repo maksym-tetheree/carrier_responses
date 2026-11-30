@@ -1,0 +1,134 @@
+/**
+ * Static site for Zoho external widget hosting (GitHub Pages).
+ * Output: site/app/widget.html + assets (relative to widget.html).
+ */
+import { execFileSync } from "child_process";
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
+import { CLAIM_HASH_BOOTSTRAP, SERVICE_ORIGIN_BOOTSTRAP } from "./widget-html-bootstrap.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const dist = path.join(root, "dist");
+const site = path.join(root, "site");
+const appDir = path.join(site, "app");
+const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+const version = pkg.version || "0.0.0";
+
+function gitSha() {
+  if (process.env.GITHUB_SHA) return String(process.env.GITHUB_SHA).slice(0, 12);
+  try {
+    return execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+  } catch {
+    return String(Date.now());
+  }
+}
+
+const cacheKey = gitSha();
+const pagesApi =
+  process.env.PAGES_API_BASE ||
+  process.env.CARRIER_PAGES_API ||
+  "https://zoho-helper.condata.com/api/pages";
+
+execFileSync("npm", ["run", "build:widget"], {
+  cwd: root,
+  stdio: "inherit",
+  shell: true,
+  env: { ...process.env, WIDGET_VERSION: version },
+});
+
+fs.rmSync(site, { recursive: true, force: true });
+fs.mkdirSync(path.join(appDir, "css"), { recursive: true });
+fs.mkdirSync(path.join(appDir, "js"), { recursive: true });
+fs.mkdirSync(path.join(appDir, "translations"), { recursive: true });
+fs.writeFileSync(path.join(site, ".nojekyll"), "");
+
+const cssSrc = path.join(root, "src", "styles.css");
+const cssDest = path.join(appDir, "css", "styles.css");
+fs.copyFileSync(cssSrc, cssDest);
+
+for (const name of ["widget.js", "config.js"]) {
+  fs.copyFileSync(path.join(dist, "js", name), path.join(appDir, "js", name));
+}
+
+const configPath = path.join(appDir, "js", "config.js");
+let configText = fs.readFileSync(configPath, "utf8");
+if (!configText.includes("__CARRIER_PAGES_API__")) {
+  configText = configText.replace(
+    /window\.__CARRIER_API_BASE__\s*=\s*"[^"]*";/,
+    `window.__CARRIER_API_BASE__ = "";\nwindow.__CARRIER_PAGES_API__ = "${pagesApi.replace(/"/g, '\\"')}";`,
+  );
+} else {
+  configText = configText.replace(
+    /window\.__CARRIER_PAGES_API__\s*=\s*"[^"]*";/,
+    `window.__CARRIER_PAGES_API__ = "${pagesApi.replace(/"/g, '\\"')}";`,
+  );
+}
+fs.writeFileSync(configPath, configText);
+
+const translationsSrc = path.join(dist, "translations", "en.json");
+const translationsDest = path.join(appDir, "translations", "en.json");
+if (fs.existsSync(translationsSrc)) fs.copyFileSync(translationsSrc, translationsDest);
+else fs.writeFileSync(translationsDest, "{}\n");
+
+let html = fs.readFileSync(path.join(dist, "index.html"), "utf8");
+html = html.replace(/<script src="https:\/\/live\.zwidgets\.com[^>]*><\/script>\s*/gi, "");
+html = html.replace(/<script type="module"[^>]*src="[^"]*"><\/script>/gi, "");
+html = html.replace(/<script>[\s\S]*?serviceOrigin[\s\S]*?<\/script>\s*/gi, "");
+html = html.replace(/<script\s+src="[^"]*config\.js[^"]*">\s*<\/script>\s*/gi, "");
+html = html.replace(
+  /<\/head>/i,
+  `${SERVICE_ORIGIN_BOOTSTRAP}\n    <script src="https://live.zwidgets.com/js-sdk/1.2/ZohoEmbededAppSDK.min.js"></script>\n    <script src="js/config.js?v=${cacheKey}"></script>\n  </head>`,
+);
+if (!html.includes("carrierResponses_claim")) {
+  html = html.replace(/<body>/i, `${CLAIM_HASH_BOOTSTRAP}\n  <body>`);
+}
+html = html.replace(/<link[^>]*rel=["']stylesheet["'][^>]*>\s*/gi, "");
+const cssText = fs.readFileSync(cssDest, "utf8");
+html = html.replace(
+  /<\/head>/i,
+  `    <link rel="stylesheet" href="css/styles.css?v=${cacheKey}">\n    <style>\n${cssText.replace(/<\/style/gi, "<\\/style")}\n    </style>\n  </head>`,
+);
+html = html.replace(/\ssrc="\.\/js\//g, ' src="js/');
+html = html.replace(/\ssrc="\/js\//g, ' src="js/');
+html = html.replace(/(src="js\/config\.js)(?:\?[^"]*)?(")/, `$1?v=${cacheKey}$2`);
+html = html.replace(
+  /<script type="module"[^>]*><\/script>/,
+  `<script type="module" src="js/widget.js?v=${cacheKey}"></script>`,
+);
+if (!html.includes("js/widget.js")) {
+  html = html.replace(/<\/body>/i, `    <script type="module" src="js/widget.js?v=${cacheKey}"></script>\n  </body>`);
+}
+if (!html.includes(`Carrier Responses v${version}`)) {
+  html = html.replace("<head>", `<head>\n    <!-- Carrier Responses v${version} -->`);
+}
+
+fs.writeFileSync(path.join(appDir, "widget.html"), html);
+
+fs.writeFileSync(
+  path.join(site, "index.html"),
+  `<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta http-equiv="refresh" content="0; url=./app/widget.html" />
+  <title>Carrier Responses</title>
+  <p>Redirecting to <a href="./app/widget.html">app/widget.html</a>.</p>
+</html>\n`,
+);
+
+fs.writeFileSync(
+  path.join(site, "README.txt"),
+  `Carrier Responses — GitHub Pages (external Zoho widget)
+
+Widget URL for Zoho CRM External hosting (no user_id in this URL):
+  .../correspondence/app/widget.html
+
+Displayed version: ${version} (cache bust: ${cacheKey} on css/js)
+
+Zoho appends user_id when the web tab is configured to append parameters.
+`,
+);
+
+console.log(`Built GitHub Pages site at ${site}`);
+console.log(`Widget version ${version} cache v=${cacheKey}`);
+console.log(`Pages CRM proxy base: ${pagesApi}`);

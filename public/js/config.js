@@ -32,3 +32,4 @@ window.__CARRIER_WEB_TAB__ = "WebTab29";
 window.__CARRIER_WIDGET_MODE__ = "";
 window.__CARRIER_API_BASE__ = "";
 window.__CARRIER_API_FALLBACKS__ = [];
+window.__CARRIER_PAGES_API__ = "";

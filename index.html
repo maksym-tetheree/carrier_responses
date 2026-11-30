@@ -4,6 +4,32 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Carrier Responses</title>
+    <script>
+      (function () {
+        try {
+          if (window.self === window.top) return;
+          var u = new URL(window.location.href);
+          if (u.searchParams.get("serviceOrigin")) return;
+          var ref = String(document.referrer || "");
+          var origin = "";
+          try {
+            if (ref) {
+              var r = new URL(ref);
+              var h = r.hostname.toLowerCase();
+              if (
+                /^crm\.zoho\.(com|eu|in|jp|ca|sa)$/i.test(h) ||
+                /^crm\.zoho\.com\.au$/i.test(h)
+              ) {
+                origin = r.origin;
+              }
+            }
+          } catch (e) {}
+          if (!origin) origin = "https://crm.zoho.com";
+          u.searchParams.set("serviceOrigin", origin);
+          window.location.replace(u.toString());
+        } catch (e) {}
+      })();
+    </script>
     <script src="https://live.zwidgets.com/js-sdk/1.2/ZohoEmbededAppSDK.min.js"></script>
     <script>
       (function () {

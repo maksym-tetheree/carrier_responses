@@ -6,6 +6,7 @@ declare global {
   const __APP_VERSION__: string;
   interface Window {
     __CARRIER_API_BASE__?: string;
+    __CARRIER_PAGES_API__?: string;
     __CARRIER_API_FALLBACKS__?: string[];
     __CARRIER_GRAPH_CONNECTION__?: string;
     __CARRIER_GRAPH_FUNCTION__?: string;

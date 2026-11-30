@@ -102,6 +102,32 @@ export function zohoCrmUiUrl(): string {
   return trimSlash(windowConfig("__CARRIER_ZOHO_CRM_UI__") || DEFAULT_CRM_UI);
 }
 
+/** GitHub Pages standalone: server CRM proxy (no OAuth secrets in the bundle). */
+export function pagesApiBase(): string {
+  return trimSlash(windowConfig("__CARRIER_PAGES_API__") || "");
+}
+
+/** Zoho appends `user_id` on the hosted web tab when configured — read from the query string only. */
+export function readWidgetUserId(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    const fromSdk = window._zdksdk?.getContext?.()?.QueryParams;
+    const sdkId = fromSdk && (fromSdk.user_id || fromSdk.userId || fromSdk.zuid);
+    if (sdkId) return String(sdkId).trim();
+  } catch {
+    /* ignore */
+  }
+  try {
+    return (
+      new URLSearchParams(window.location.search).get("user_id") ||
+      new URLSearchParams(window.location.search).get("userId") ||
+      ""
+    ).trim();
+  } catch {
+    return "";
+  }
+}
+
 export function dealCanvasUrl(dealId: string | null | undefined): string | null {
   if (!dealId) return null;
   return `${zohoCrmUiUrl()}/crm/org${zohoOrgId()}/tab/Potentials/${dealId}/canvas/${zohoCanvasId()}`;

@@ -13,6 +13,8 @@
     "widget:zip": "npm run build:widget && node scripts/package-widget.mjs",
     "release:widget": "npm run widget:zip",
     "widget:zip:related": "node scripts/package-widget.mjs --related",
+    "build:pages": "node scripts/build-github-pages.mjs",
+    "publish:pages": "node scripts/publish-correspondence-pages.mjs",
     "start": "node server/index.js",
     "release:minor": "npm version minor --no-git-tag-version",
     "test:user-inbox": "node scripts/test-selected-user-match.mjs",

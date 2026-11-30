@@ -32,8 +32,10 @@ import {
   readClaimFromHref,
   readClaimFromParamMap,
   readDealIdFromHref,
+  readWidgetUserId,
   rememberClaimDeepLink,
   takeHandoffClaim,
+  pagesApiBase,
   zohoApiBase,
   workdriveConnectionName,
   zohoConnectionName,
@@ -194,6 +196,29 @@ type ZohoSdk = {
 type ZsdkTrigger = (name: string, data: unknown, wait?: boolean) => Promise<unknown>;
 
 let initPromise: Promise<ZohoCrmUser | null> | null = null;
+let zohoPageLoadSeen = false;
+let zohoEmbeddedInitDone = false;
+
+function inCrmWidgetFrame(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+async function waitForZohoConnectionReady(): Promise<void> {
+  if (!inCrmWidgetFrame()) return;
+  await initZohoWidget();
+  const deadline = Date.now() + 45_000;
+  while (Date.now() < deadline) {
+    const invoke = getSdk()?.CRM?.CONNECTION?.invoke;
+    if (zohoPageLoadSeen && zohoEmbeddedInitDone && typeof invoke === "function") return;
+    await sleep(150);
+  }
+  throw new Error("Zoho CRM widget connection is not ready (wait for PageLoad and embeddedApp.init).");
+}
 
 function getSdk(): ZohoSdk | undefined {
   return window.ZOHO;
@@ -310,7 +335,10 @@ function pickUser(data: unknown): ZohoCrmUser | null {
 
 async function fetchCurrentUser(): Promise<ZohoCrmUser | null> {
   const crm = getSdk()?.CRM;
-  if (!crm) return null;
+  if (!crm) {
+    const id = readWidgetUserId();
+    return id ? { id, name: id, email: "" } : null;
+  }
 
   const attempts: Array<() => Promise<unknown> | unknown> = [
     () => crm.CONFIG?.getCurrentUser?.(),
@@ -468,6 +496,7 @@ async function bootZoho(): Promise<ZohoCrmUser | null> {
   }
 
   sdk.embeddedApp.on("PageLoad", (data?: unknown) => {
+    zohoPageLoadSeen = true;
     capturePageData(data);
   });
   sdk.embeddedApp.on("HistoryPopState", (data?: unknown) => {
@@ -492,6 +521,7 @@ async function bootZoho(): Promise<ZohoCrmUser | null> {
   }
   try {
     await sdk.embeddedApp.init();
+    zohoEmbeddedInitDone = true;
     console.log("Zoho SDK initialized successfully");
   } catch (error) {
     console.error("Failed to initialize Zoho SDK:", error);
@@ -1290,32 +1320,94 @@ function invokeFailure(name: string, request: ConnectionRequest, response: unkno
   });
 }
 
-export async function invokeConnection(name: string, request: ConnectionRequest): Promise<unknown> {
-  await initZohoWidget();
+function pagesProxyEligible(request: ConnectionRequest, microsoftUrl: boolean): boolean {
+  if (microsoftUrl || request.files || !/zohoapis\./i.test(request.url)) return false;
+  if (!pagesApiBase()) return false;
+  if (!inCrmWidgetFrame()) return true;
   const invoke = getSdk()?.CRM?.CONNECTION?.invoke;
-  const canSendFiles = Boolean(request.files && getCrmEventTrigger());
-  if (!invoke && !canSendFiles) {
-    throw new Error(
-      [
-        `Zoho CONNECTION API is not available.`,
-        `CONNECTION_NAME: ${name}`,
-        `Request: ${request.method || "GET"} ${safeRequestUrl(request.url)}`,
-        `Upload this widget in Zoho CRM. CONNECTION.invoke("${name}") needs that connection in Setup > Developer Space > Connections.`,
-        /msgraph/i.test(name)
-          ? GRAPH_SETUP_BANNER
-          : `Create connection link name exactly ${name}.`,
-      ].join("\n"),
-    );
-  }
+  return typeof invoke !== "function" && !getCrmEventTrigger();
+}
 
+function pagesProxyJson(request: ConnectionRequest): Record<string, unknown> | undefined {
+  if (request.jsonBody != null) {
+    if (typeof request.jsonBody === "string") {
+      try {
+        return JSON.parse(request.jsonBody) as Record<string, unknown>;
+      } catch {
+        return undefined;
+      }
+    }
+    if (typeof request.jsonBody === "object" && request.jsonBody) {
+      return request.jsonBody as Record<string, unknown>;
+    }
+  }
+  if (request.parameters != null) {
+    if (typeof request.parameters === "string") {
+      try {
+        return JSON.parse(request.parameters) as Record<string, unknown>;
+      } catch {
+        return undefined;
+      }
+    }
+    if (typeof request.parameters === "object") return request.parameters as Record<string, unknown>;
+  }
+  if (request.body != null && typeof request.body === "object" && !Array.isArray(request.body)) {
+    return request.body as Record<string, unknown>;
+  }
+  return undefined;
+}
+
+function connectionEnvelope(ok: boolean, httpCode: number, data: unknown): Record<string, unknown> {
+  const raw = typeof data === "string" ? data : data == null ? "" : JSON.stringify(data);
+  return {
+    status: ok ? "success" : "error",
+    code: ok ? "SUCCESS" : "ERROR",
+    details: {
+      statusCode: httpCode,
+      CODE: String(httpCode),
+      statusMessage: raw,
+      body: raw,
+    },
+  };
+}
+
+async function invokeViaPagesProxy(name: string, request: ConnectionRequest): Promise<unknown> {
+  const base = pagesApiBase().replace(/\/+$/, "");
+  const json = pagesProxyJson(request);
+  const body: Record<string, unknown> = {
+    url: request.url,
+    method: request.method || "GET",
+  };
+  if (request.headers && Object.keys(request.headers).length) body.headers = request.headers;
+  if (json) body.json = json;
+  else if (request.rawBody != null && request.rawBody !== "") body.rawBody = request.rawBody;
+  console.log("Pages CRM proxy", name, redactInvokePayload(body));
+  const res = await fetch(`${base}/crm`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const envelope = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    status?: number;
+    data?: unknown;
+    error?: string;
+  };
+  if (!res.ok) {
+    throw Object.assign(new Error(envelope.error || `Pages CRM proxy failed (${res.status})`), {
+      status: res.status,
+      connection: name,
+    });
+  }
+  return connectionEnvelope(Boolean(envelope.ok), Number(envelope.status || res.status || 200), envelope.data);
+}
+
+export async function invokeConnection(name: string, request: ConnectionRequest): Promise<unknown> {
   const microsoftUrl = /graph\.microsoft\.com|login\.microsoftonline\.com/i.test(request.url);
   if (!microsoftUrl && /zohoapis\./i.test(request.url) && /msgraph/i.test(name)) {
-    throw new Error("Do not use msgraph for Zoho CRM data. Deals search uses CONNECTION.invoke(\"zdbconnection\").");
+    throw new Error('Do not use msgraph for Zoho CRM data. Deals search uses CONNECTION.invoke("zdbconnection").');
   }
 
-  // CRM GETs stay Batch Pro shape. Azure token POST adds param_type: 1 so Zoho
-  // puts grant_type / client_id / client_secret / scope in the form body, not the URL.
-  // Local names are not `url`/`method` so they cannot collide with helper JSON keys.
   const helperEndpoint = request.url;
   const httpMethod = request.method || "GET";
   const payload: Record<string, unknown> = {
@@ -1352,22 +1444,46 @@ export async function invokeConnection(name: string, request: ConnectionRequest)
     payload.userAccess = false;
   }
 
-  console.log("CONNECTION.invoke", name, redactInvokePayload(payload));
-
   const hopLabel = `CONNECTION.invoke("${name}") ${payload.method} ${safeRequestUrl(String(payload.url))}`;
   const timeoutMs = request.timeoutMs && request.timeoutMs > 0 ? request.timeoutMs : GRAPH_HOP_TIMEOUT_MS;
 
   let response: unknown;
-  try {
-    const invokePromise = Promise.resolve(dispatchConnectionInvoke(name, payload, invoke));
-    response = microsoftUrl
-      ? await withGraphHopTimeout(invokePromise, hopLabel)
-      : await withInvokeTimeout(invokePromise, hopLabel, timeoutMs);
-  } catch (thrown) {
-    if (isGraphHopTimeout(thrown)) throw thrown;
-    const failure = invokeFailure(name, request, asRecord(thrown), thrown);
-    if (microsoftUrl && isMicrosoftHostBlocked(failure)) throw hostAllowError(failure);
-    throw failure;
+  if (pagesProxyEligible(request, microsoftUrl)) {
+    response = await invokeViaPagesProxy(name, request);
+  } else {
+    if (inCrmWidgetFrame()) {
+      await waitForZohoConnectionReady();
+    }
+    await initZohoWidget();
+    const invoke = getSdk()?.CRM?.CONNECTION?.invoke;
+    const canSendFiles = Boolean(request.files && getCrmEventTrigger());
+    if (!invoke && !canSendFiles) {
+      throw new Error(
+        [
+          `Zoho CONNECTION API is not available.`,
+          `CONNECTION_NAME: ${name}`,
+          `Request: ${request.method || "GET"} ${safeRequestUrl(request.url)}`,
+          `Open this app in a Zoho CRM external widget web tab, or configure __CARRIER_PAGES_API__ for standalone GitHub Pages.`,
+          /msgraph/i.test(name)
+            ? GRAPH_SETUP_BANNER
+            : `Create connection link name exactly ${name}.`,
+        ].join("\n"),
+      );
+    }
+
+    console.log("CONNECTION.invoke", name, redactInvokePayload(payload));
+
+    try {
+      const invokePromise = Promise.resolve(dispatchConnectionInvoke(name, payload, invoke));
+      response = microsoftUrl
+        ? await withGraphHopTimeout(invokePromise, hopLabel)
+        : await withInvokeTimeout(invokePromise, hopLabel, timeoutMs);
+    } catch (thrown) {
+      if (isGraphHopTimeout(thrown)) throw thrown;
+      const failure = invokeFailure(name, request, asRecord(thrown), thrown);
+      if (microsoftUrl && isMicrosoftHostBlocked(failure)) throw hostAllowError(failure);
+      throw failure;
+    }
   }
 
   const root = asRecord(response) || {};

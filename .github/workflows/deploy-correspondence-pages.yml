@@ -1,0 +1,32 @@
+name: Deploy Correspondence Widget (GitHub Pages)
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: Install and build Pages site
+        run: npm ci && npm run build:pages
+        env:
+          PAGES_API_BASE: ${{ secrets.PAGES_API_BASE }}
+
+      - name: Publish to correspondence repo (GitHub Pages)
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          personal_token: ${{ secrets.CORRESPONDENCE_DEPLOY_TOKEN }}
+          external_repository: maksym-tetheree/correspondence
+          publish_branch: main
+          publish_dir: ./site
+          user_name: github-actions[bot]
+          user_email: github-actions[bot]@users.noreply.github.com
