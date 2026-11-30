@@ -36,6 +36,7 @@ import {
   rememberClaimDeepLink,
   takeHandoffClaim,
   EXTERNAL_GRAPH_SETUP_BANNER,
+  graphInboxSetupBanner,
   graphProxyFunctionName,
   pagesApiBase,
   skipZdbConnection,
@@ -123,7 +124,7 @@ type ZohoOauthConfig = {
 export const GRAPH_HOST_ALLOW_BANNER =
   "Mail could not load from Microsoft Graph. Allow login.microsoftonline.com and graph.microsoft.com on connection zdbconnection (or their HTTP connector).";
 
-/** Short inbox panel. Org variable `graph` already exists — do not ask to create it. */
+/** Short inbox panel. Prefer graphInboxSetupBanner() at runtime (Pages vs zip). */
 export const GRAPH_SETUP_BANNER = GRAPH_HOST_ALLOW_BANNER;
 
 /** @deprecated Use GRAPH_SETUP_BANNER. Kept so older UI copies still match. */
@@ -983,12 +984,13 @@ export function isStandaloneRequiredError(_err: unknown): boolean {
 
 export function isConnectionMissingError(err: unknown): boolean {
   if (!err) return false;
+  if (skipZdbConnection()) return false;
   if (isGraphHopTimeout(err) || isStandaloneRequiredError(err)) return false;
   const rec = asRecord(err);
+  if (rec?.graphSetup === true) return true;
   if (rec?.microsoftHostBlocked === true || isMicrosoftHostBlocked(err)) return true;
   const connection = String(rec?.connection || "");
   if (connection && /zdbconnection/i.test(connection) && !rec?.graphSetup) return false;
-  if (rec?.graphSetup === true) return true;
   if (rec?.connectionMissing === true) {
     return !connection || /msgraph/i.test(connection);
   }
@@ -1032,7 +1034,7 @@ export function formatUnknownError(err: unknown): string {
   if (isGraphHopTimeout(err) || (asRecord(err)?.sentItemsTimeout === true)) {
     text = err instanceof Error && err.message ? err.message : graphHopTimeoutError("Graph hop").message;
   } else if (record?.microsoftHostBlocked === true || isMicrosoftHostBlocked(err)) {
-    return GRAPH_HOST_ALLOW_BANNER;
+    return graphInboxSetupBanner();
   } else if (record?.graphSetup === true) {
   text =
     err instanceof Error && err.message
@@ -1043,7 +1045,7 @@ export function formatUnknownError(err: unknown): string {
   } else if (isConnectionMissingError(err)) {
     return skipZdbConnection() ? EXTERNAL_GRAPH_SETUP_BANNER : GRAPH_SETUP_BANNER;
   } else if (err instanceof Error && err.message && /Zoho code:|getOrgVariable|CONNECTION\.invoke/i.test(err.message)) {
-    if (isMicrosoftHostBlocked(err)) return GRAPH_HOST_ALLOW_BANNER;
+    if (isMicrosoftHostBlocked(err)) return graphInboxSetupBanner();
     text = err.message;
   } else if (isBareInvalidData(err) || isBareInvalidData(record?.zoho ?? record?.graph ?? err)) {
     text = formatZohoCallError("Zoho CRM", record?.zoho ?? record?.graph ?? err, err);
@@ -1519,7 +1521,7 @@ export async function invokeConnection(name: string, request: ConnectionRequest)
           `Request: ${request.method || "GET"} ${safeRequestUrl(request.url)}`,
           `Open this app in a Zoho CRM external widget web tab, or configure __CARRIER_PAGES_API__ for standalone GitHub Pages.`,
           /msgraph/i.test(name)
-            ? GRAPH_SETUP_BANNER
+            ? graphInboxSetupBanner()
             : `Create connection link name exactly ${name}.`,
         ].join("\n"),
       );
@@ -3195,7 +3197,7 @@ function isMicrosoftHostBlocked(value: unknown): boolean {
 }
 
 function hostAllowError(cause: unknown): Error {
-  return Object.assign(new Error(GRAPH_HOST_ALLOW_BANNER), {
+  return Object.assign(new Error(graphInboxSetupBanner()), {
     status: 502,
     graphSetup: true,
     microsoftHostBlocked: true,

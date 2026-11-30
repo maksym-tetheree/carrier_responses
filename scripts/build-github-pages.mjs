@@ -51,12 +51,17 @@ const cssSrc = path.join(root, "src", "styles.css");
 const cssDest = path.join(appDir, "css", "styles.css");
 fs.copyFileSync(cssSrc, cssDest);
 
+const widgetBundleName = `widget-pages-${version}-${cacheKey}.js`;
+const configBundleName = `config-pages-${version}.js`;
+
 for (const name of ["widget.js", "config.js"]) {
   fs.copyFileSync(path.join(dist, "js", name), path.join(appDir, "js", name));
 }
 
-const configPath = path.join(appDir, "js", "config.js");
+const configPath = path.join(appDir, "js", configBundleName);
+fs.copyFileSync(path.join(appDir, "js", "config.js"), configPath);
 let configText = fs.readFileSync(configPath, "utf8");
+configText = `/**\n * GitHub Pages — Graph via carrier_graph_proxy (no zdbconnection).\n */\n${configText.replace(/^\/\*[\s\S]*?\*\/\s*/, "")}`;
 if (!configText.includes("__CARRIER_PAGES_API__")) {
   configText = configText.replace(
     /window\.__CARRIER_API_BASE__\s*=\s*"[^"]*";/,
@@ -93,6 +98,7 @@ if (!/__CARRIER_SKIP_ZDBCONNECTION__/.test(configText)) {
   );
 }
 fs.writeFileSync(configPath, configText);
+fs.copyFileSync(path.join(appDir, "js", "widget.js"), path.join(appDir, "js", widgetBundleName));
 
 const translationsSrc = path.join(dist, "translations", "en.json");
 const translationsDest = path.join(appDir, "translations", "en.json");
@@ -106,7 +112,7 @@ html = html.replace(/<script>[\s\S]*?serviceOrigin[\s\S]*?<\/script>\s*/gi, "");
 html = html.replace(/<script\s+src="[^"]*config\.js[^"]*">\s*<\/script>\s*/gi, "");
 html = html.replace(
   /<\/head>/i,
-  `${SERVICE_ORIGIN_BOOTSTRAP}\n    <script src="https://live.zwidgets.com/js-sdk/1.2/ZohoEmbededAppSDK.min.js"></script>\n    <script src="js/config.js?v=${cacheKey}"></script>\n  </head>`,
+  `${SERVICE_ORIGIN_BOOTSTRAP}\n    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />\n    <script src="https://live.zwidgets.com/js-sdk/1.2/ZohoEmbededAppSDK.min.js"></script>\n    <script src="js/${configBundleName}"></script>\n  </head>`,
 );
 if (!html.includes("carrierResponses_claim")) {
   html = html.replace(/<body>/i, `${CLAIM_HASH_BOOTSTRAP}\n  <body>`);
@@ -119,13 +125,12 @@ html = html.replace(
 );
 html = html.replace(/\ssrc="\.\/js\//g, ' src="js/');
 html = html.replace(/\ssrc="\/js\//g, ' src="js/');
-html = html.replace(/(src="js\/config\.js)(?:\?[^"]*)?(")/, `$1?v=${cacheKey}$2`);
 html = html.replace(
   /<script type="module"[^>]*><\/script>/,
-  `<script type="module" src="js/widget.js?v=${cacheKey}"></script>`,
+  `<script type="module" src="js/${widgetBundleName}"></script>`,
 );
-if (!html.includes("js/widget.js")) {
-  html = html.replace(/<\/body>/i, `    <script type="module" src="js/widget.js?v=${cacheKey}"></script>\n  </body>`);
+if (!html.includes(widgetBundleName)) {
+  html = html.replace(/<\/body>/i, `    <script type="module" src="js/${widgetBundleName}"></script>\n  </body>`);
 }
 if (!html.includes(`Carrier Responses v${version}`)) {
   html = html.replace("<head>", `<head>\n    <!-- Carrier Responses v${version} -->`);

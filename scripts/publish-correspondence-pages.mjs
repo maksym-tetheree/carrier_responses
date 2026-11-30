@@ -10,7 +10,10 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const site = path.join(root, "site");
 const remote = process.env.CORRESPONDENCE_PAGES_REMOTE || "https://github.com/maksym-tetheree/correspondence.git";
 
-execFileSync("npm", ["run", "build:pages"], { cwd: root, stdio: "inherit", shell: true });
+if (!fs.existsSync(site)) {
+  console.error("Missing ./site — run npm run build:pages first.");
+  process.exit(1);
+}
 
 const stampDir = path.join(root, ".tmp-pages-publish");
 if (fs.existsSync(stampDir)) fs.rmSync(stampDir, { recursive: true, force: true });

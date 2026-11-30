@@ -114,6 +114,7 @@ export function pagesApiBase(): string {
 
 /** External widget hosting: never CONNECTION.invoke(zdbconnection); Graph via Deluge proxy only. */
 export function skipZdbConnection(): boolean {
+  if (graphProxyFunctionName()) return true;
   if (windowConfig("__CARRIER_SKIP_ZDBCONNECTION__")) return true;
   if (pagesApiBase()) return true;
   const mode = windowConfig("__CARRIER_WIDGET_MODE__");
@@ -124,6 +125,14 @@ export function skipZdbConnection(): boolean {
 
 export const EXTERNAL_GRAPH_SETUP_BANNER =
   "Mail could not load from Microsoft Graph. On external hosting use standalone CRM function carrier_graph_proxy and org variable graph (tenant_id, client_id, client_secret, scope, grant_type). Do not use zdbconnection for Graph.";
+
+const ZIP_GRAPH_SETUP_BANNER =
+  "Mail could not load from Microsoft Graph. Allow login.microsoftonline.com and graph.microsoft.com on connection zdbconnection (or their HTTP connector).";
+
+/** User-facing Graph setup line (never mentions zdbconnection on GitHub Pages / graph proxy). */
+export function graphInboxSetupBanner(): string {
+  return skipZdbConnection() ? EXTERNAL_GRAPH_SETUP_BANNER : ZIP_GRAPH_SETUP_BANNER;
+}
 
 /** Zoho appends `user_id` on the hosted web tab when configured — read from the query string only. */
 export function readWidgetUserId(): string {
