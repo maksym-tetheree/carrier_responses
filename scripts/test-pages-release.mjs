@@ -85,6 +85,14 @@ if (html && !/widget-pages-\d+\.\d+\.\d+-[a-f0-9]+\.js/.test(html)) {
   fail("widget.html must load versioned widget-pages bundle");
 } else if (html) ok("widget.html versioned widget bundle");
 
+if (html && !/frameorigin/.test(html)) {
+  fail("widget.html bootstrap must set frameorigin for Zoho SDK bridge");
+} else if (html) ok("widget.html frameorigin bootstrap");
+
+if (html && !/js-sdk\/1\.5\//.test(html)) {
+  fail("widget.html must use Zoho embedded SDK 1.5+");
+} else if (html) ok("widget.html SDK 1.5");
+
 if (/__CARRIER_ZOHO_CONNECTION__\s*=\s*"zdbconnection"/.test(config)) {
   fail('config-pages must not set ZOHO_CONNECTION to "zdbconnection"');
 } else ok("config no zdbconnection connection name");

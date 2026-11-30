@@ -5,11 +5,13 @@ export const SERVICE_ORIGIN_BOOTSTRAP = `<script>
   try {
     if (window.self === window.top) return;
     var u = new URL(window.location.href);
-    if (u.searchParams.get("serviceOrigin")) return;
+    var serviceOrigin = u.searchParams.get("serviceOrigin") || "";
+    var frameorigin = u.searchParams.get("frameorigin") || "";
+    if (serviceOrigin && frameorigin) return;
     var ref = String(document.referrer || "");
-    var origin = "";
+    var origin = serviceOrigin;
     try {
-      if (ref) {
+      if (!origin && ref) {
         var r = new URL(ref);
         var h = r.hostname.toLowerCase();
         if (
@@ -21,8 +23,16 @@ export const SERVICE_ORIGIN_BOOTSTRAP = `<script>
       }
     } catch (e) {}
     if (!origin) origin = "https://crm.zoho.com";
-    u.searchParams.set("serviceOrigin", origin);
-    window.location.replace(u.toString());
+    var changed = false;
+    if (!serviceOrigin) {
+      u.searchParams.set("serviceOrigin", origin);
+      changed = true;
+    }
+    if (!frameorigin) {
+      u.searchParams.set("frameorigin", origin);
+      changed = true;
+    }
+    if (changed) window.location.replace(u.toString());
   } catch (e) {}
 })();
 </script>`;

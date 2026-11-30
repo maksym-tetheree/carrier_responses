@@ -1051,6 +1051,10 @@ export function formatUnknownError(err: unknown): string {
     text = formatZohoCallError("Zoho CRM", record?.zoho ?? record?.graph ?? err, err);
   } else if (err instanceof Error && err.message) {
     text = err.message;
+    if (/Parentwindow reference not found/i.test(text)) {
+      text =
+        "Zoho CRM bridge is not ready. Close this tab and reopen Widget Testing (needs serviceOrigin and frameorigin on the widget URL), then Refresh.";
+    }
   } else if (record?.message) {
     const message = String(record.message);
     text = /^invalid data$/i.test(message.trim()) ? formatZohoCallError("Zoho CRM", record, err) : message;
@@ -1891,12 +1895,20 @@ async function fetchCrmUsersViaSdk(): Promise<CrmDirectoryUser[]> {
  */
 export async function fetchCrmUsers(): Promise<CrmDirectoryUser[]> {
   /** CONNECTION GET includes role in $fields; SDK getAllUsers often omits role (→ empty dropdown). */
-  const attempts: Array<() => Promise<CrmDirectoryUser[]>> = [
-    () => fetchCrmUsersViaCoql(),
-    () => fetchCrmUsersViaConnection("/crm/v2/users"),
-    () => fetchCrmUsersViaConnection("/crm/v3/users"),
-    () => fetchCrmUsersViaSdk(),
-  ];
+  const attempts: Array<() => Promise<CrmDirectoryUser[]>> =
+    skipZdbConnection() && inCrmWidgetFrame()
+      ? [
+          () => fetchCrmUsersViaCoql(),
+          () => fetchCrmUsersViaSdk(),
+          () => fetchCrmUsersViaConnection("/crm/v2/users"),
+          () => fetchCrmUsersViaConnection("/crm/v3/users"),
+        ]
+      : [
+          () => fetchCrmUsersViaCoql(),
+          () => fetchCrmUsersViaConnection("/crm/v2/users"),
+          () => fetchCrmUsersViaConnection("/crm/v3/users"),
+          () => fetchCrmUsersViaSdk(),
+        ];
   for (const attempt of attempts) {
     try {
       const users = await attempt();

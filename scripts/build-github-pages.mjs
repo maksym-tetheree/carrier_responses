@@ -112,7 +112,7 @@ html = html.replace(/<script>[\s\S]*?serviceOrigin[\s\S]*?<\/script>\s*/gi, "");
 html = html.replace(/<script\s+src="[^"]*config\.js[^"]*">\s*<\/script>\s*/gi, "");
 html = html.replace(
   /<\/head>/i,
-  `${SERVICE_ORIGIN_BOOTSTRAP}\n    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />\n    <script src="https://live.zwidgets.com/js-sdk/1.2/ZohoEmbededAppSDK.min.js"></script>\n    <script src="js/${configBundleName}"></script>\n  </head>`,
+  `${SERVICE_ORIGIN_BOOTSTRAP}\n    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />\n    <script src="https://live.zwidgets.com/js-sdk/1.5/ZohoEmbededAppSDK.min.js"></script>\n    <script src="js/${configBundleName}"></script>\n  </head>`,
 );
 if (!html.includes("carrierResponses_claim")) {
   html = html.replace(/<body>/i, `${CLAIM_HASH_BOOTSTRAP}\n  <body>`);
