@@ -198,6 +198,9 @@ type ZsdkTrigger = (name: string, data: unknown, wait?: boolean) => Promise<unkn
 let initPromise: Promise<ZohoCrmUser | null> | null = null;
 let zohoPageLoadSeen = false;
 let zohoEmbeddedInitDone = false;
+const ZOHO_INIT_TIMEOUT_MS = 25_000;
+/** External web tabs (e.g. Widget Testing) may never fire PageLoad; allow CONNECTION after init. */
+const ZOHO_CONNECTION_PAGELOAD_GRACE_MS = 2_500;
 
 function inCrmWidgetFrame(): boolean {
   if (typeof window === "undefined") return false;
@@ -212,9 +215,17 @@ async function waitForZohoConnectionReady(): Promise<void> {
   if (!inCrmWidgetFrame()) return;
   await initZohoWidget();
   const deadline = Date.now() + 45_000;
+  let invokeReadyAt = 0;
   while (Date.now() < deadline) {
     const invoke = getSdk()?.CRM?.CONNECTION?.invoke;
-    if (zohoPageLoadSeen && zohoEmbeddedInitDone && typeof invoke === "function") return;
+    if (zohoEmbeddedInitDone && typeof invoke === "function") {
+      if (zohoPageLoadSeen) return;
+      if (!invokeReadyAt) invokeReadyAt = Date.now();
+      if (Date.now() - invokeReadyAt >= ZOHO_CONNECTION_PAGELOAD_GRACE_MS) {
+        console.warn("Zoho CONNECTION ready after embeddedApp.init (PageLoad not seen yet).");
+        return;
+      }
+    }
     await sleep(150);
   }
   throw new Error("Zoho CRM widget connection is not ready (wait for PageLoad and embeddedApp.init).");
@@ -520,11 +531,19 @@ async function bootZoho(): Promise<ZohoCrmUser | null> {
     /* ignore */
   }
   try {
-    await sdk.embeddedApp.init();
+    await Promise.race([
+      sdk.embeddedApp.init(),
+      sleep(ZOHO_INIT_TIMEOUT_MS).then(() => {
+        throw new Error(`Zoho embeddedApp.init timed out after ${ZOHO_INIT_TIMEOUT_MS}ms`);
+      }),
+    ]);
     zohoEmbeddedInitDone = true;
     console.log("Zoho SDK initialized successfully");
   } catch (error) {
     console.error("Failed to initialize Zoho SDK:", error);
+    if (getSdk()?.CRM?.CONNECTION?.invoke) {
+      zohoEmbeddedInitDone = true;
+    }
   }
   return fetchCurrentUser();
 }
@@ -1760,11 +1779,17 @@ async function fetchCrmUsersViaSdk(): Promise<CrmDirectoryUser[]> {
  * Fallback: v3, then ZOHO.CRM.API.getAllUsers({ Type: "ActiveUsers" }).
  */
 export async function fetchCrmUsers(): Promise<CrmDirectoryUser[]> {
-  const attempts: Array<() => Promise<CrmDirectoryUser[]>> = [
-    () => fetchCrmUsersViaConnection("/crm/v2/users"),
-    () => fetchCrmUsersViaConnection("/crm/v3/users"),
-    () => fetchCrmUsersViaSdk(),
-  ];
+  const attempts: Array<() => Promise<CrmDirectoryUser[]>> = inCrmWidgetFrame()
+    ? [
+        () => fetchCrmUsersViaSdk(),
+        () => fetchCrmUsersViaConnection("/crm/v2/users"),
+        () => fetchCrmUsersViaConnection("/crm/v3/users"),
+      ]
+    : [
+        () => fetchCrmUsersViaConnection("/crm/v2/users"),
+        () => fetchCrmUsersViaConnection("/crm/v3/users"),
+        () => fetchCrmUsersViaSdk(),
+      ];
   for (const attempt of attempts) {
     try {
       const users = await attempt();

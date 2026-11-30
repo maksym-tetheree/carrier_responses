@@ -666,53 +666,53 @@ export default function App() {
       setRelatedListClaimError("");
     };
     const stopClaim = subscribeClaimDeepLink(applyClaim);
-    resolveClaimFromWidgetContext()
-      .then(async (claim) => {
-        if (cancelled) return;
-        if (relatedList) {
+
+    if (relatedList) {
+      setUserLocked(false);
+      setSelectedUser("");
+      setUsersReady(true);
+      void resizeRelatedList();
+      void resolveClaimFromWidgetContext()
+        .then((claim) => {
+          if (cancelled) return;
           if (claim) applyClaim(claim);
           else setRelatedListClaimError("This Deal has no claim number in Deal Name.");
-          setUserLocked(false);
-          setSelectedUser("");
-          setUsersReady(true);
-          void resizeRelatedList();
-          return;
-        } else if (claim && isDealButtonPopup() && !isRelatedListWidget()) {
-          const opened = await openCarrierResponsesWebTab(claim);
-          if (opened) {
-            await closeZohoPopup();
-            return;
-          }
-          await resizeWidgetToFullPage();
-          applyClaim(claim);
-        } else {
-          applyClaim(claim);
-        }
-        setUserLocked(false);
-        setSelectedUser((current) => {
-          if (match) return match.address;
-          if (queryUser.includes("@")) return queryUser;
-          return pickSelectedUser(current, replyToUsers);
-        });
-        setUsersReady(true);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        if (relatedList) {
+        })
+        .catch(() => {
+          if (cancelled) return;
           setRelatedListClaimError("This Deal has no claim number in Deal Name.");
-          setUserLocked(false);
-          setSelectedUser("");
-          setUsersReady(true);
+        });
+      return () => {
+        cancelled = true;
+        stopClaim();
+      };
+    }
+
+    setUserLocked(false);
+    setSelectedUser((current) => {
+      if (match) return match.address;
+      if (queryUser.includes("@")) return queryUser;
+      return pickSelectedUser(current, replyToUsers);
+    });
+    setUsersReady(true);
+
+    const resolveClaim = async () => {
+      const claim = await resolveClaimFromWidgetContext();
+      if (cancelled) return;
+      if (claim && isDealButtonPopup() && !isRelatedListWidget()) {
+        const opened = await openCarrierResponsesWebTab(claim);
+        if (opened) {
+          await closeZohoPopup();
           return;
         }
-        setUserLocked(false);
-        setSelectedUser((current) => {
-          if (match) return match.address;
-          if (queryUser.includes("@")) return queryUser;
-          return pickSelectedUser(current, replyToUsers);
-        });
-        setUsersReady(true);
-      });
+        await resizeWidgetToFullPage();
+      }
+      applyClaim(claim);
+    };
+
+    void resolveClaim().catch(() => {
+      if (cancelled) return;
+    });
     return () => {
       cancelled = true;
       stopClaim();
