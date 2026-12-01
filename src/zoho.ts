@@ -3592,7 +3592,7 @@ async function getAzureAccessToken(): Promise<string> {
     return pagesBoot.access_token;
   }
   const needsPagesOnly = skipZdbConnection() || graphProxyFunctionName();
-  if (needsPagesOnly && pagesBoot?.client_secret) {
+  if (needsPagesOnly && pagesBoot?.client_secret && pagesBoot.client_secret.length >= 16) {
     const browserToken = await fetchAzureTokenBrowser(pagesBoot);
     if (browserToken && isAzureJwt(browserToken)) {
       cachedAzureJwt = browserToken;
@@ -3849,7 +3849,7 @@ export async function invokeGraph(request: ConnectionRequest): Promise<unknown> 
     await waitForCrmUsersBootstrap();
   }
   const method = request.method || "GET";
-  if (graphProxyFunctionName() && !pagesPublishedGraphReady() && !loadGraphFromPagesBootstrap()?.client_secret) {
+  if (graphProxyFunctionName() && !pagesPublishedGraphReady()) {
     return invokeGraphCrmProxy(url, method);
   }
   if (skipZdbConnection() && !pagesPublishedGraphReady() && !loadGraphFromPagesBootstrap()) {
@@ -3875,7 +3875,7 @@ export async function invokeGraphRaw(url: string): Promise<Uint8Array> {
   if (skipZdbConnection() || graphProxyFunctionName()) {
     await waitForCrmUsersBootstrap();
   }
-  if (graphProxyFunctionName() && !pagesPublishedGraphReady() && !loadGraphFromPagesBootstrap()?.client_secret) {
+  if (graphProxyFunctionName() && !pagesPublishedGraphReady()) {
     const payload = await invokeGraphCrmProxy(url, "GET");
     const bytes = bytesFromGraphProxyPayload(payload);
     if (bytes) return bytes;

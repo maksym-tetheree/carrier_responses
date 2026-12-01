@@ -69,6 +69,10 @@ if (!/window\.__CARRIER_GRAPH_OAUTH__\s*=\s*\{/.test(config) || !/"access_token"
   fail("config.js must embed __CARRIER_GRAPH_OAUTH__ with access_token from Zoho org var graph");
 } else ok("config Pages Graph bootstrap");
 
+if (/client_secret/.test(config)) {
+  fail("config.js must not embed Graph client_secret (GitHub push protection)");
+} else ok("config Graph secret stripped");
+
 if (/__CARRIER_PAGES_API__\s*=\s*"[^"]*zoho-helper/i.test(config)) {
   fail("config-pages must not point __CARRIER_PAGES_API__ at zoho-helper");
 } else ok("config no zoho-helper URL");

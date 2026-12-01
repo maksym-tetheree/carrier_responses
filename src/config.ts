@@ -109,8 +109,9 @@ export function readPagesGraphOauthBootstrap(): PagesGraphOauthBootstrap | null 
   const tenant_id = String((raw as PagesGraphOauthBootstrap).tenant_id || "").trim();
   const client_id = String((raw as PagesGraphOauthBootstrap).client_id || "").trim();
   const client_secret = String((raw as PagesGraphOauthBootstrap).client_secret || "").trim();
-  if (!tenant_id || !client_id || !client_secret) return null;
   const access_token = String((raw as PagesGraphOauthBootstrap).access_token || "").trim();
+  if (!tenant_id || !client_id) return null;
+  if (!access_token && !client_secret) return null;
   const access_token_expires_at = Number((raw as PagesGraphOauthBootstrap).access_token_expires_at || 0);
   return {
     tenant_id,

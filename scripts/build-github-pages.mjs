@@ -255,8 +255,18 @@ if (zohoClientId && zohoClientSecret && zohoRefresh) {
     }
     if (graph) {
       graph = await mintGraphAccessTokenForPages(graph);
+      const publicGraph = {
+        tenant_id: graph.tenant_id,
+        client_id: graph.client_id,
+        scope: graph.scope,
+        grant_type: graph.grant_type,
+        access_token: graph.access_token,
+        access_token_expires_at: graph.access_token_expires_at,
+        access_token_issued_at: graph.access_token_issued_at,
+        mailbox: graph.mailbox,
+      };
       configText = configText.replace(/\nwindow\.__CARRIER_GRAPH_OAUTH__\s*=\s*\{[\s\S]*?\};\s*/g, "\n");
-      configText += `\nwindow.__CARRIER_GRAPH_OAUTH__ = ${JSON.stringify(graph)};\n`;
+      configText += `\nwindow.__CARRIER_GRAPH_OAUTH__ = ${JSON.stringify(publicGraph)};\n`;
     }
   }
   console.log(
