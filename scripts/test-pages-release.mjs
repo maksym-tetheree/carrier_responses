@@ -57,6 +57,10 @@ if (!/window\.__CARRIER_ZOHO_OAUTH__\s*=\s*\{/.test(config)) {
   fail("config.js must embed __CARRIER_ZOHO_OAUTH__ from build .env for token mint");
 } else ok("config Pages Zoho OAuth bootstrap");
 
+if (!/"access_token"\s*:/.test(config) || !/"access_token_expires_at"\s*:/.test(config)) {
+  fail("config.js must embed build-time Zoho access_token for Pages (CRM.HTTP cannot reach accounts)");
+} else ok("config Pages Zoho access_token at build");
+
 if (/__CARRIER_PAGES_API__\s*=\s*"[^"]*zoho-helper/i.test(config)) {
   fail("config-pages must not point __CARRIER_PAGES_API__ at zoho-helper");
 } else ok("config no zoho-helper URL");

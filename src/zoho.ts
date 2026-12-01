@@ -4801,6 +4801,19 @@ async function getZohoBearerToken(forceRefresh = false): Promise<{ token: string
   }
   const oauth = await loadZohoOauthConfig();
   if (!oauth) throw new Error("CRM Organization Variables ZOHO_CLIENT_ID, ZOHO_CLIENT_SECRET, and ZOHO_REFRESH_TOKEN could not be read.");
+  if (
+    !forceRefresh &&
+    oauth.access_token &&
+    Number(oauth.access_token_expires_at || 0) > Date.now() + 15_000
+  ) {
+    cachedZohoBearer = oauth.access_token;
+    cachedZohoApi = oauth.api_url;
+    cachedZohoBearerExpiresAt = Number(oauth.access_token_expires_at);
+    const ttl = Math.max(0, Math.floor((cachedZohoBearerExpiresAt - Date.now()) / 1000));
+    publishZohoAccessTokenLog("pages-publish", true, ttl);
+    console.log("[zoho] bearer from Pages publish bootstrap", `ttl=${ttl}s`);
+    return { token: oauth.access_token, api: oauth.api_url };
+  }
   const minted = await regenerateZohoBearerToken(oauth);
   cachedZohoBearer = minted.token;
   cachedZohoApi = oauth.api_url;
@@ -4817,7 +4830,7 @@ export async function proveZohoApiAccessToken(): Promise<ZohoAccessTokenLog> {
   } catch (error) {
     console.warn("proveZohoApiAccessToken init", redactSecrets(error));
   }
-  await getZohoBearerToken(true);
+  await getZohoBearerToken(false);
   try {
     const result = await zohoRestWithBearer("/crm/v2/users", {
       query: { type: "ActiveUsers", per_page: "1" },

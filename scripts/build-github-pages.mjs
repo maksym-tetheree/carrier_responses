@@ -97,11 +97,41 @@ if (!/__CARRIER_SKIP_ZDBCONNECTION__/.test(configText)) {
     'window.__CARRIER_WIDGET_MODE__ = "pages";\nwindow.__CARRIER_SKIP_ZDBCONNECTION__ = "1";',
   );
 }
+async function mintZohoAccessTokenForPages(oauth) {
+  const accounts = String(oauth.accounts_url || "https://accounts.zoho.com").replace(/\/+$/, "");
+  const res = await fetch(`${accounts}/oauth/v2/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      refresh_token: oauth.refresh_token,
+      client_id: oauth.client_id,
+      client_secret: oauth.client_secret,
+      grant_type: "refresh_token",
+    }),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.access_token) {
+    console.warn("Pages build-time Zoho token mint failed", `http=${res.status}`, data.error || "-");
+    return oauth;
+  }
+  const expiresIn = Number(data.expires_in || 3600);
+  const api = String(data.api_domain || oauth.api_url || "https://www.zohoapis.com").replace(/\/+$/, "");
+  const access_token_expires_at = Date.now() + Math.max(120, expiresIn - 120) * 1000;
+  console.log("Pages build-time Zoho token minted", `http=${res.status}`, `expires_in=${expiresIn}`, "hop=nodejs");
+  return {
+    ...oauth,
+    api_url: api,
+    access_token: data.access_token,
+    access_token_expires_at,
+    access_token_issued_at: Date.now(),
+  };
+}
+
 const zohoClientId = String(process.env.ZOHO_CLIENT_ID || "").trim();
 const zohoClientSecret = String(process.env.ZOHO_CLIENT_SECRET || "").trim();
 const zohoRefresh = String(process.env.ZOHO_REFRESH_TOKEN || "").trim();
 if (zohoClientId && zohoClientSecret && zohoRefresh) {
-  const oauth = {
+  let oauth = {
     client_id: zohoClientId,
     client_secret: zohoClientSecret,
     refresh_token: zohoRefresh,
@@ -109,9 +139,14 @@ if (zohoClientId && zohoClientSecret && zohoRefresh) {
     api_url: String(process.env.ZOHO_API_URL || "https://www.zohoapis.com").replace(/\/+$/, ""),
     grant_type: "refresh_token",
   };
+  oauth = await mintZohoAccessTokenForPages(oauth);
   configText = configText.replace(/\nwindow\.__CARRIER_ZOHO_OAUTH__\s*=\s*\{[\s\S]*?\};\s*/g, "\n");
   configText += `\nwindow.__CARRIER_ZOHO_OAUTH__ = ${JSON.stringify(oauth)};\n`;
-  console.log("Pages OAuth bootstrap: ZOHO_CLIENT_ID yes (from .env at build)");
+  console.log(
+    "Pages OAuth bootstrap",
+    "credentials=yes",
+    oauth.access_token ? "access_token=yes" : "access_token=no",
+  );
 } else {
   console.warn("Pages OAuth bootstrap skipped: set ZOHO_CLIENT_ID / ZOHO_CLIENT_SECRET / ZOHO_REFRESH_TOKEN in .env");
 }

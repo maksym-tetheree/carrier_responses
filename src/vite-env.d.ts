@@ -27,6 +27,9 @@ declare global {
       accounts_url?: string;
       api_url?: string;
       grant_type?: string;
+      access_token?: string;
+      access_token_expires_at?: number;
+      access_token_issued_at?: number;
     };
     ZOHO?: {
       embeddedApp?: {

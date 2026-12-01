@@ -77,6 +77,9 @@ export type PagesZohoOauthBootstrap = {
   accounts_url?: string;
   api_url?: string;
   grant_type?: string;
+  access_token?: string;
+  access_token_expires_at?: number;
+  access_token_issued_at?: number;
 };
 
 /** Pages publish injects OAuth from build .env when CRM getOrgVariable is unavailable. */
@@ -88,6 +91,9 @@ export function readPagesZohoOauthBootstrap(): PagesZohoOauthBootstrap | null {
   const client_secret = String((raw as PagesZohoOauthBootstrap).client_secret || "").trim();
   const refresh_token = String((raw as PagesZohoOauthBootstrap).refresh_token || "").trim();
   if (!client_id || !client_secret || !refresh_token) return null;
+  const access_token = String((raw as PagesZohoOauthBootstrap).access_token || "").trim();
+  const access_token_expires_at = Number((raw as PagesZohoOauthBootstrap).access_token_expires_at || 0);
+  const access_token_issued_at = Number((raw as PagesZohoOauthBootstrap).access_token_issued_at || 0);
   return {
     client_id,
     client_secret,
@@ -95,6 +101,7 @@ export function readPagesZohoOauthBootstrap(): PagesZohoOauthBootstrap | null {
     accounts_url: String((raw as PagesZohoOauthBootstrap).accounts_url || "https://accounts.zoho.com").trim(),
     api_url: String((raw as PagesZohoOauthBootstrap).api_url || DEFAULT_ZOHO_API).trim(),
     grant_type: String((raw as PagesZohoOauthBootstrap).grant_type || "refresh_token").trim(),
+    ...(access_token ? { access_token, access_token_expires_at, access_token_issued_at } : {}),
   };
 }
 
