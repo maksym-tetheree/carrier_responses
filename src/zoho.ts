@@ -40,6 +40,7 @@ import {
   graphProxyFunctionName,
   pagesApiBase,
   skipZdbConnection,
+  quietOAuthLogs,
   readPagesZohoOauthBootstrap,
   readPagesCrmUsersBootstrap,
   readPagesGraphOauthBootstrap,
@@ -217,16 +218,30 @@ export function markCrmUsersBootstrapDone(): void {
   crmUsersBootstrapWaiters.length = 0;
 }
 
+function pagesCrmUsersPrimed(): boolean {
+  if (!skipZdbConnection()) return false;
+  const rows = readPagesCrmUsersBootstrap();
+  return rows.length > 0 && rows.some((row) => String(row.role || "").trim().length > 0);
+}
+
 export async function waitForCrmUsersBootstrap(): Promise<void> {
-  if (crmUsersBootstrapDone) return;
+  if (crmUsersBootstrapDone || pagesCrmUsersPrimed() || pagesPublishedGraphReady()) return;
   if (isRelatedListWidget()) return;
   await new Promise<void>((resolve) => {
     crmUsersBootstrapWaiters.push(resolve);
   });
 }
+
+/** GitHub Pages: embedded CRM users at publish — unlock Graph immediately. */
+export function primePagesCrmUsersBootstrap(): CrmDirectoryUser[] {
+  const users = fetchCrmUsersFromPagesBootstrap();
+  if (users.length && crmUsersIncludeRoles(users)) markCrmUsersBootstrapDone();
+  return users;
+}
 let zohoPageLoadSeen = false;
 let zohoEmbeddedInitDone = false;
 const ZOHO_INIT_TIMEOUT_MS = 25_000;
+const ZOHO_PAGES_INIT_TIMEOUT_MS = 6_000;
 /** External web tabs (e.g. Widget Testing) may never fire PageLoad; allow CONNECTION after init. */
 const ZOHO_CONNECTION_PAGELOAD_GRACE_MS = 2_500;
 
@@ -562,15 +577,16 @@ async function bootZoho(): Promise<ZohoCrmUser | null> {
   } catch {
     /* ignore */
   }
+  const initBudgetMs = skipZdbConnection() ? ZOHO_PAGES_INIT_TIMEOUT_MS : ZOHO_INIT_TIMEOUT_MS;
   try {
     await Promise.race([
       sdk.embeddedApp.init(),
-      sleep(ZOHO_INIT_TIMEOUT_MS).then(() => {
-        throw new Error(`Zoho embeddedApp.init timed out after ${ZOHO_INIT_TIMEOUT_MS}ms`);
+      sleep(initBudgetMs).then(() => {
+        throw new Error(`Zoho embeddedApp.init timed out after ${initBudgetMs}ms`);
       }),
     ]);
     zohoEmbeddedInitDone = true;
-    console.log("Zoho SDK initialized successfully");
+    if (!quietOAuthLogs()) console.log("Zoho SDK initialized successfully");
   } catch (error) {
     console.error("Failed to initialize Zoho SDK:", error);
     if (getSdk()?.CRM?.CONNECTION?.invoke) {
@@ -1913,7 +1929,7 @@ function fetchCrmUsersFromPagesBootstrap(): CrmDirectoryUser[] {
   if (!skipZdbConnection()) return [];
   const rows = readPagesCrmUsersBootstrap();
   if (!rows.length) return [];
-  console.log("[zoho] CRM users from Pages publish bootstrap", rows.length);
+  if (!quietOAuthLogs()) console.log("[zoho] CRM users from Pages publish bootstrap", rows.length);
   return rows.map((row) => ({
     email: row.email,
     name: row.name || row.email,
@@ -2035,6 +2051,11 @@ function crmUsersIncludeRoles(users: CrmDirectoryUser[]): boolean {
  */
 export async function fetchCrmUsers(): Promise<CrmDirectoryUser[]> {
   try {
+  const pagesUsers = fetchCrmUsersFromPagesBootstrap();
+  if (pagesUsers.length && crmUsersIncludeRoles(pagesUsers)) {
+    markCrmUsersBootstrapDone();
+    return pagesUsers;
+  }
   /** COQL / Users GET include role; SDK getAllUsers often omits role (→ empty dropdown). */
   const bearerFirst: Array<() => Promise<CrmDirectoryUser[]>> = [
     async () => fetchCrmUsersFromPagesBootstrap(),
@@ -3588,7 +3609,7 @@ async function getAzureAccessToken(): Promise<string> {
   ) {
     cachedAzureJwt = pagesBoot.access_token;
     cachedAzureExpiresAt = Number(pagesBoot.access_token_expires_at);
-    console.log("[graph-oauth] bearer from Pages publish bootstrap (Zoho org var graph)");
+    if (!quietOAuthLogs()) console.log("[graph-oauth] bearer from Pages publish bootstrap (Zoho org var graph)");
     return pagesBoot.access_token;
   }
   const needsPagesOnly = skipZdbConnection() || graphProxyFunctionName();
@@ -3597,7 +3618,7 @@ async function getAzureAccessToken(): Promise<string> {
     if (browserToken && isAzureJwt(browserToken)) {
       cachedAzureJwt = browserToken;
       cachedAzureExpiresAt = Date.now() + 50 * 60 * 1000;
-      console.log("[graph-oauth] bearer minted in browser from Pages graph bootstrap");
+      if (!quietOAuthLogs()) console.log("[graph-oauth] bearer minted in browser from Pages graph bootstrap");
       return browserToken;
     }
   }
@@ -4120,7 +4141,7 @@ export async function loadGraphOrgVariable(): Promise<GraphOauthConfig | null> {
     const pagesBoot = loadGraphFromPagesBootstrap();
     if (pagesBoot) {
       cachedGraphOauth = pagesBoot;
-      console.log("[graph-oauth] config from Pages publish (CRM org variable graph via Zoho API)");
+      if (!quietOAuthLogs()) console.log("[graph-oauth] config from Pages publish (CRM org variable graph via Zoho API)");
       return pagesBoot;
     }
     await initZohoWidget();
@@ -4602,7 +4623,7 @@ export async function loadZohoOauthConfig(): Promise<ZohoOauthConfig | null> {
     const pagesBoot = loadZohoOauthFromPagesBootstrap();
     if (pagesBoot) {
       cachedZohoOauth = pagesBoot;
-      console.log("[zoho-oauth] credentials loaded from Pages bootstrap (not getOrgVariable)");
+      if (!quietOAuthLogs()) console.log("[zoho-oauth] credentials loaded from Pages bootstrap (not getOrgVariable)");
       return pagesBoot;
     }
     await initZohoWidget();
@@ -4615,7 +4636,7 @@ export async function loadZohoOauthConfig(): Promise<ZohoOauthConfig | null> {
       parsed.access_token_expires_at = json.access_token_expires_at;
     }
     cachedZohoOauth = parsed;
-    if (parsed) {
+    if (parsed && !quietOAuthLogs()) {
       console.log("getappconfigvariable Zoho_token_parameters", {
         ZOHO_CLIENT_ID: Boolean(parsed.client_id),
         ZOHO_CLIENT_SECRET: Boolean(parsed.client_secret),
@@ -4818,7 +4839,7 @@ function publishZohoAccessTokenLog(hop: string, minted: boolean, expiresIn: numb
     .filter(Boolean)
     .join(" ");
   zohoAccessTokenLog = { line, minted, hop, expiresIn, ...extra };
-  console.info("[zoho-oauth]", line);
+  if (!quietOAuthLogs()) console.info("[zoho-oauth]", line);
 }
 
 /** Last mint diagnostics for the widget footer / debug (tokens never included). */
@@ -4862,7 +4883,7 @@ async function regenerateZohoBearerToken(oauth: ZohoOauthConfig): Promise<{ toke
 
 async function getZohoBearerToken(forceRefresh = false): Promise<{ token: string; api: string }> {
   if (!forceRefresh && cachedZohoBearer && cachedZohoBearerExpiresAt > Date.now() + 15_000) {
-    console.log("[zoho] bearer from session cache");
+    if (!quietOAuthLogs()) console.log("[zoho] bearer from session cache");
     publishZohoAccessTokenLog("session-cache", true, Math.max(0, Math.floor((cachedZohoBearerExpiresAt - Date.now()) / 1000)));
     return { token: cachedZohoBearer, api: cachedZohoApi || zohoApiBase() };
   }
@@ -4878,7 +4899,7 @@ async function getZohoBearerToken(forceRefresh = false): Promise<{ token: string
     cachedZohoBearerExpiresAt = Number(oauth.access_token_expires_at);
     const ttl = Math.max(0, Math.floor((cachedZohoBearerExpiresAt - Date.now()) / 1000));
     publishZohoAccessTokenLog("pages-publish", true, ttl);
-    console.log("[zoho] bearer from Pages publish bootstrap", `ttl=${ttl}s`);
+    if (!quietOAuthLogs()) console.log("[zoho] bearer from Pages publish bootstrap", `ttl=${ttl}s`);
     return { token: oauth.access_token, api: oauth.api_url };
   }
   const minted = await regenerateZohoBearerToken(oauth);
@@ -4886,7 +4907,7 @@ async function getZohoBearerToken(forceRefresh = false): Promise<{ token: string
   cachedZohoApi = oauth.api_url;
   cachedZohoBearerExpiresAt = Date.now() + 50 * 60 * 1000;
   publishZohoAccessTokenLog(minted.hop, true, minted.expiresIn);
-  console.log("[zoho] bearer regenerated via refresh_token", `hop=${minted.hop}`);
+  if (!quietOAuthLogs()) console.log("[zoho] bearer regenerated via refresh_token", `hop=${minted.hop}`);
   return { token: minted.token, api: oauth.api_url };
 }
 
@@ -4906,7 +4927,7 @@ export async function proveZohoApiAccessToken(): Promise<ZohoAccessTokenLog> {
     publishZohoAccessTokenLog(readZohoAccessTokenLog()?.hop || "bearer", true, readZohoAccessTokenLog()?.expiresIn ?? 3600, {
       crmUsers: count,
     });
-    console.info("[zoho-api]", "GET /crm/v2/users", `http=200`, `sample=${count}`);
+    if (!quietOAuthLogs()) console.info("[zoho-api]", "GET /crm/v2/users", `http=200`, `sample=${count}`);
   } catch (err) {
     console.warn("[zoho-api] GET /crm/v2/users failed after token mint", redactSecrets(err));
   }

@@ -1,6 +1,11 @@
 const STORAGE_KEY = "carrierApiOverride";
 
 export const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.0.0";
+
+/** GitHub Pages: do not print OAuth/token diagnostics to the console or UI. */
+export function quietOAuthLogs(): boolean {
+  return skipZdbConnection();
+}
 export const DEFAULT_GRAPH_MAILBOX = "correspondence@condata.com";
 export const DEFAULT_GRAPH_CONNECTION = "";
 /** CRM Organization Variable API name (Setup → Developer Space → Variables). */
