@@ -32,7 +32,17 @@ export const SERVICE_ORIGIN_BOOTSTRAP = `<script>
       u.searchParams.set("frameorigin", origin);
       changed = true;
     }
-    if (changed) window.history.replaceState(null, "", u.toString());
+    if (changed) {
+      var key = "carrier_frameorigin_reload";
+      if (!sessionStorage.getItem(key)) {
+        try {
+          sessionStorage.setItem(key, "1");
+        } catch (e2) {}
+        window.location.replace(u.toString());
+        return;
+      }
+      window.history.replaceState(null, "", u.toString());
+    }
   } catch (e) {}
 })();
 </script>`;

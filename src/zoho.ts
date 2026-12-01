@@ -1578,7 +1578,7 @@ export async function invokeConnection(name: string, request: ConnectionRequest)
   let response: unknown;
   if (pagesProxyEligible(request, microsoftUrl)) {
     response = await invokeViaPagesProxy(name, request);
-  } else if (skipZdbConnection() && inCrmWidgetFrame() && /zohoapis\./i.test(request.url)) {
+  } else if (skipZdbConnection() && inCrmWidgetFrame() && /(?:zohoapis\.|accounts\.zoho\.)/i.test(request.url)) {
     response = await invokeCrmViaSdkHttp(request);
   } else if (skipZdbConnection()) {
     throw new Error(
@@ -4657,10 +4657,37 @@ async function fetchZohoBearerViaConnection(oauth: ZohoOauthConfig): Promise<str
 }
 
 async function fetchZohoBearerViaHttp(oauth: ZohoOauthConfig): Promise<string | null> {
-  const post = getSdk()?.CRM?.HTTP?.post;
-  if (typeof post !== "function") return null;
   const fields = zohoTokenForm(oauth);
   const form = new URLSearchParams(fields).toString();
+  const requests: ConnectionRequest[] = [
+    {
+      url: zohoTokenUrl(oauth),
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      parameters: fields,
+      jsonBody: fields,
+    },
+    { url: zohoTokenQueryUrl(oauth), method: "POST" },
+    {
+      url: zohoTokenUrl(oauth),
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      rawBody: form,
+    },
+  ];
+  if (skipZdbConnection() && inCrmWidgetFrame()) {
+    for (const request of requests) {
+      try {
+        const result = await invokeCrmViaSdkHttp(request);
+        const token = pickAccessToken(unwrapInvokeResult(result) ?? result);
+        if (token) return token;
+      } catch (error) {
+        console.warn("CRM.HTTP accounts token failed", redactSecrets(error));
+      }
+    }
+  }
+  const post = getSdk()?.CRM?.HTTP?.post;
+  if (typeof post !== "function") return null;
   const payloads: Record<string, unknown>[] = [
     { url: zohoTokenUrl(oauth), params: fields, parameters: fields },
     { url: zohoTokenUrl(oauth), params: fields },
@@ -4738,9 +4765,16 @@ function isZohoBearerAuthFailure(err: unknown): boolean {
 }
 
 async function regenerateZohoBearerToken(oauth: ZohoOauthConfig): Promise<{ token: string; hop: string; expiresIn: number }> {
+  if (skipZdbConnection() && inCrmWidgetFrame()) {
+    try {
+      await initZohoWidget();
+    } catch (error) {
+      console.warn("Zoho init before token mint", redactSecrets(error));
+    }
+  }
   const hops: Array<[string, () => Promise<string | null>]> = skipZdbConnection()
     ? [
-        ["CRM.HTTP", () => fetchZohoBearerViaHttp(oauth)],
+        ["CRM.HTTP.accounts", () => fetchZohoBearerViaHttp(oauth)],
         ["browser", () => fetchZohoBearerBrowser(oauth)],
       ]
     : [
@@ -4778,8 +4812,10 @@ async function getZohoBearerToken(forceRefresh = false): Promise<{ token: string
 
 /** Mint Zoho-oauthtoken and probe CRM users API — logs only, safe for UI. */
 export async function proveZohoApiAccessToken(): Promise<ZohoAccessTokenLog> {
-  if (!loadZohoOauthFromPagesBootstrap()) {
+  try {
     await initZohoWidget();
+  } catch (error) {
+    console.warn("proveZohoApiAccessToken init", redactSecrets(error));
   }
   await getZohoBearerToken(true);
   try {
