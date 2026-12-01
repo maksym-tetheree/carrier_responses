@@ -20,6 +20,12 @@ declare global {
     __CARRIER_WEB_TAB__?: string;
     __CARRIER_WIDGET_MODE__?: string;
     __CARRIER_SKIP_ZDBCONNECTION__?: string;
+    __CARRIER_CRM_USERS__?: Array<{
+      email?: string;
+      name?: string;
+      status?: string;
+      role?: string;
+    }>;
     __CARRIER_ZOHO_OAUTH__?: {
       client_id?: string;
       client_secret?: string;

@@ -41,6 +41,7 @@ import {
   pagesApiBase,
   skipZdbConnection,
   readPagesZohoOauthBootstrap,
+  readPagesCrmUsersBootstrap,
   zohoApiBase,
   workdriveConnectionName,
   zohoConnectionName,
@@ -1904,6 +1905,19 @@ async function zohoRestWithBearer(
   });
 }
 
+function fetchCrmUsersFromPagesBootstrap(): CrmDirectoryUser[] {
+  if (!skipZdbConnection()) return [];
+  const rows = readPagesCrmUsersBootstrap();
+  if (!rows.length) return [];
+  console.log("[zoho] CRM users from Pages publish bootstrap", rows.length);
+  return rows.map((row) => ({
+    email: row.email,
+    name: row.name || row.email,
+    status: row.status,
+    role: row.role,
+  }));
+}
+
 /** refresh_token → Zoho-oauthtoken → CRM REST (no zdbconnection). */
 async function fetchCrmUsersViaZohoBearerCoql(): Promise<CrmDirectoryUser[]> {
   const select_query =
@@ -2019,6 +2033,7 @@ export async function fetchCrmUsers(): Promise<CrmDirectoryUser[]> {
   try {
   /** COQL / Users GET include role; SDK getAllUsers often omits role (→ empty dropdown). */
   const bearerFirst: Array<() => Promise<CrmDirectoryUser[]>> = [
+    async () => fetchCrmUsersFromPagesBootstrap(),
     () => fetchCrmUsersViaZohoBearerCoql(),
     () => fetchCrmUsersViaZohoBearer(),
   ];

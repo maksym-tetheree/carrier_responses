@@ -83,6 +83,32 @@ export type PagesZohoOauthBootstrap = {
 };
 
 /** Pages publish injects OAuth from build .env when CRM getOrgVariable is unavailable. */
+export type PagesCrmUserBootstrap = {
+  email: string;
+  name: string;
+  status?: string;
+  role?: string;
+};
+
+export function readPagesCrmUsersBootstrap(): PagesCrmUserBootstrap[] {
+  if (typeof window === "undefined") return [];
+  const raw = window.__CARRIER_CRM_USERS__;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((row) => {
+      const rec = row as PagesCrmUserBootstrap;
+      const email = String(rec.email || "").trim();
+      if (!email) return null;
+      return {
+        email,
+        name: String(rec.name || "").trim(),
+        status: String(rec.status || "").trim(),
+        role: String(rec.role || "").trim(),
+      };
+    })
+    .filter((row): row is PagesCrmUserBootstrap => Boolean(row));
+}
+
 export function readPagesZohoOauthBootstrap(): PagesZohoOauthBootstrap | null {
   if (typeof window === "undefined") return null;
   const raw = window.__CARRIER_ZOHO_OAUTH__;

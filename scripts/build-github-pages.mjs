@@ -97,6 +97,32 @@ if (!/__CARRIER_SKIP_ZDBCONNECTION__/.test(configText)) {
     'window.__CARRIER_WIDGET_MODE__ = "pages";\nwindow.__CARRIER_SKIP_ZDBCONNECTION__ = "1";',
   );
 }
+async function fetchCrmUsersForPages(api, accessToken) {
+  const query = new URLSearchParams({
+    type: "ActiveUsers",
+    per_page: "200",
+    $fields: "id,full_name,email,status,role",
+  });
+  const res = await fetch(`${api}/crm/v2/users?${query}`, {
+    headers: { Authorization: `Zoho-oauthtoken ${accessToken}` },
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    console.warn("Pages build-time CRM users failed", `http=${res.status}`);
+    return [];
+  }
+  const users = (data.users || [])
+    .map((row) => ({
+      email: String(row.email || "").trim(),
+      name: String(row.full_name || row.Full_Name || "").trim(),
+      status: String(row.status || "").trim(),
+      role: String(row.role?.name || row.role || "").trim(),
+    }))
+    .filter((row) => row.email);
+  console.log("Pages build-time CRM users", `http=${res.status}`, `count=${users.length}`);
+  return users;
+}
+
 async function mintZohoAccessTokenForPages(oauth) {
   const accounts = String(oauth.accounts_url || "https://accounts.zoho.com").replace(/\/+$/, "");
   const res = await fetch(`${accounts}/oauth/v2/token`, {
@@ -142,6 +168,11 @@ if (zohoClientId && zohoClientSecret && zohoRefresh) {
   oauth = await mintZohoAccessTokenForPages(oauth);
   configText = configText.replace(/\nwindow\.__CARRIER_ZOHO_OAUTH__\s*=\s*\{[\s\S]*?\};\s*/g, "\n");
   configText += `\nwindow.__CARRIER_ZOHO_OAUTH__ = ${JSON.stringify(oauth)};\n`;
+  configText = configText.replace(/\nwindow\.__CARRIER_CRM_USERS__\s*=\s*\[[\s\S]*?\];\s*/g, "\n");
+  if (oauth.access_token) {
+    const directory = await fetchCrmUsersForPages(oauth.api_url, oauth.access_token);
+    configText += `\nwindow.__CARRIER_CRM_USERS__ = ${JSON.stringify(directory)};\n`;
+  }
   console.log(
     "Pages OAuth bootstrap",
     "credentials=yes",
