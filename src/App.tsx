@@ -14,7 +14,8 @@ import { pickOriginalOutbound } from "./claims";
 import { formatAiSuggestedStatus } from "./deals";
 import type { ClaimLink, GraphMessage, MailFolderId, ViewId } from "./types";
 import { buildCondataSignatureHtml } from "./signature";
-import { initZohoWidget, fetchCrmUsers, markCrmUsersBootstrapDone, fetchCrmUserSignatureById, formatUnknownError, formatErrorDetails, isConnectionMissingError, GRAPH_SETUP_BANNER, resolveClaimFromWidgetContext, subscribeClaimDeepLink, isDealButtonPopup, openCarrierResponsesWebTab, closeZohoPopup, resizeWidgetToFullPage, resizeRelatedList, resetRelatedListHeight, listClaimThreadIdsForDeal, updateCurrentDealFollowUpDate, isCrmMessageId, type ZohoCrmUser } from "./zoho";
+import { initZohoWidget, fetchCrmUsers, markCrmUsersBootstrapDone, fetchCrmUserSignatureById, formatUnknownError, formatErrorDetails, isConnectionMissingError, GRAPH_SETUP_BANNER, resolveClaimFromWidgetContext, subscribeClaimDeepLink, isDealButtonPopup, openCarrierResponsesWebTab, closeZohoPopup, resizeWidgetToFullPage, resizeRelatedList, resetRelatedListHeight, listClaimThreadIdsForDeal, updateCurrentDealFollowUpDate, isCrmMessageId, proveZohoApiAccessToken, readZohoAccessTokenLog, type ZohoCrmUser } from "./zoho";
+import { skipZdbConnection } from "./config";
 
 type ListFilter = "all" | "unread";
 
@@ -489,6 +490,7 @@ export default function App() {
   const [replyToUsers, setReplyToUsers] = useState<UserOption[]>([]);
   const [directoryReady, setDirectoryReady] = useState(false);
   const [usersReady, setUsersReady] = useState(false);
+  const [zohoOAuthLog, setZohoOAuthLog] = useState<string | null>(null);
   const [userLocked, setUserLocked] = useState(false);
   const [loadedDetailId, setLoadedDetailId] = useState<string | null>(null);
   const [searchedEmails, setSearchedEmails] = useState<string[]>([]);
@@ -632,10 +634,23 @@ export default function App() {
         if (!cancelled) setDirectoryReady(true);
         return;
       }
+      if (skipZdbConnection()) {
+        try {
+          await proveZohoApiAccessToken();
+          if (!cancelled) setZohoOAuthLog(readZohoAccessTokenLog()?.line ?? null);
+        } catch (tokenErr) {
+          console.warn("Zoho access_token mint failed", tokenErr);
+          if (!cancelled) setZohoOAuthLog(formatUnknownError(tokenErr));
+        }
+      }
       try {
         const directory = await fetchCrmUsers();
         if (cancelled) return;
         setReplyToUsers(mergeUserDirectory(directory));
+        if (skipZdbConnection() && !cancelled) {
+          const line = readZohoAccessTokenLog()?.line;
+          if (line) setZohoOAuthLog(line);
+        }
       } catch (error) {
         console.warn("Could not load Zoho CRM users for the User dropdown", error);
         if (cancelled) return;
@@ -1478,6 +1493,7 @@ export default function App() {
                 {usersReady && replyToUsers.length === 0 && (
                   <span className="user-select-note">No eligible users</span>
                 )}
+                {zohoOAuthLog ? <span className="status-debug zoho-oauth-log">{zohoOAuthLog}</span> : null}
               </div>
               {mainTab === "inbox" && (
                 <div className="folder-switch" role="tablist" aria-label="Mail folder">

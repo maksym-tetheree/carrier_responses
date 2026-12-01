@@ -4687,39 +4687,98 @@ function clearZohoBearerCache() {
   cachedZohoApi = "";
 }
 
+export type ZohoAccessTokenLog = {
+  /** Safe one-line summary (no secrets). */
+  line: string;
+  minted: boolean;
+  hop: string;
+  expiresIn: number | null;
+  crmUsers?: number;
+};
+
+let zohoAccessTokenLog: ZohoAccessTokenLog | null = null;
+
+function publishZohoAccessTokenLog(hop: string, minted: boolean, expiresIn: number | null, extra?: Partial<ZohoAccessTokenLog>) {
+  const line = [
+    "zoho_token",
+    `hop=${hop}`,
+    `minted=${minted ? "yes" : "no"}`,
+    `expires_in=${expiresIn ?? "-"}`,
+    "no_zdbconnection",
+    extra?.crmUsers != null ? `crm_users=${extra.crmUsers}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  zohoAccessTokenLog = { line, minted, hop, expiresIn, ...extra };
+  console.info("[zoho-oauth]", line);
+}
+
+/** Last mint diagnostics for the widget footer / debug (tokens never included). */
+export function readZohoAccessTokenLog(): ZohoAccessTokenLog | null {
+  return zohoAccessTokenLog;
+}
+
 function isZohoBearerAuthFailure(err: unknown): boolean {
   const blob = `${err instanceof Error ? err.message : ""} ${compactJson(err)} ${compactJson(asRecord(err)?.zoho)}`;
   return /AUTHENTICATION_FAILURE|Authentication failed|INVALID_TOKEN|invalid oauth|Could not update this Deal with the Zoho bearer token/i.test(blob);
 }
 
-async function regenerateZohoBearerToken(oauth: ZohoOauthConfig): Promise<string> {
-  const token = skipZdbConnection()
-    ? (await fetchZohoBearerViaHttp(oauth)) || (await fetchZohoBearerBrowser(oauth))
-    : (await fetchZohoBearerViaHttp(oauth)) ||
-      (await fetchZohoBearerViaInvokeUrl(oauth)) ||
-      (await fetchZohoBearerBrowser(oauth)) ||
-      (await fetchZohoBearerViaConnection(oauth));
-  if (!token) {
-    throw zohoTokenHopError(
-      new Error("Could not generate a Zoho bearer token from ZOHO_CLIENT_ID / ZOHO_CLIENT_SECRET / ZOHO_REFRESH_TOKEN."),
-    );
+async function regenerateZohoBearerToken(oauth: ZohoOauthConfig): Promise<{ token: string; hop: string; expiresIn: number }> {
+  const hops: Array<[string, () => Promise<string | null>]> = skipZdbConnection()
+    ? [
+        ["CRM.HTTP", () => fetchZohoBearerViaHttp(oauth)],
+        ["browser", () => fetchZohoBearerBrowser(oauth)],
+      ]
+    : [
+        ["CRM.HTTP", () => fetchZohoBearerViaHttp(oauth)],
+        ["invokeurl", () => fetchZohoBearerViaInvokeUrl(oauth)],
+        ["browser", () => fetchZohoBearerBrowser(oauth)],
+        ["zdbconnection", () => fetchZohoBearerViaConnection(oauth)],
+      ];
+  for (const [hop, fetch] of hops) {
+    const token = await fetch();
+    if (token) return { token, hop, expiresIn: 3600 };
   }
-  return token;
+  publishZohoAccessTokenLog("none", false, null);
+  throw zohoTokenHopError(
+    new Error("Could not generate a Zoho bearer token from ZOHO_CLIENT_ID / ZOHO_CLIENT_SECRET / ZOHO_REFRESH_TOKEN."),
+  );
 }
 
 async function getZohoBearerToken(forceRefresh = false): Promise<{ token: string; api: string }> {
   if (!forceRefresh && cachedZohoBearer && cachedZohoBearerExpiresAt > Date.now() + 15_000) {
     console.log("[zoho] bearer from session cache");
+    publishZohoAccessTokenLog("session-cache", true, Math.max(0, Math.floor((cachedZohoBearerExpiresAt - Date.now()) / 1000)));
     return { token: cachedZohoBearer, api: cachedZohoApi || zohoApiBase() };
   }
   const oauth = await loadZohoOauthConfig();
   if (!oauth) throw new Error("CRM Organization Variables ZOHO_CLIENT_ID, ZOHO_CLIENT_SECRET, and ZOHO_REFRESH_TOKEN could not be read.");
-  const token = await regenerateZohoBearerToken(oauth);
-  cachedZohoBearer = token;
+  const minted = await regenerateZohoBearerToken(oauth);
+  cachedZohoBearer = minted.token;
   cachedZohoApi = oauth.api_url;
   cachedZohoBearerExpiresAt = Date.now() + 50 * 60 * 1000;
-  console.log("[zoho] bearer regenerated via refresh_token");
-  return { token, api: oauth.api_url };
+  publishZohoAccessTokenLog(minted.hop, true, minted.expiresIn);
+  console.log("[zoho] bearer regenerated via refresh_token", `hop=${minted.hop}`);
+  return { token: minted.token, api: oauth.api_url };
+}
+
+/** Mint Zoho-oauthtoken and probe CRM users API — logs only, safe for UI. */
+export async function proveZohoApiAccessToken(): Promise<ZohoAccessTokenLog> {
+  await initZohoWidget();
+  await getZohoBearerToken(true);
+  try {
+    const result = await zohoRestWithBearer("/crm/v2/users", {
+      query: { type: "ActiveUsers", per_page: "1" },
+    });
+    const count = extractCrmUsers(result).length;
+    publishZohoAccessTokenLog(readZohoAccessTokenLog()?.hop || "bearer", true, readZohoAccessTokenLog()?.expiresIn ?? 3600, {
+      crmUsers: count,
+    });
+    console.info("[zoho-api]", "GET /crm/v2/users", `http=200`, `sample=${count}`);
+  } catch (err) {
+    console.warn("[zoho-api] GET /crm/v2/users failed after token mint", redactSecrets(err));
+  }
+  return readZohoAccessTokenLog() ?? { line: "zoho_token minted=no", minted: false, hop: "none", expiresIn: null };
 }
 
 async function putDealWithBearerOnce(recordId: string, payload: Record<string, unknown>, forceRefresh = false): Promise<unknown> {
