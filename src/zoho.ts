@@ -577,7 +577,8 @@ async function bootZoho(): Promise<ZohoCrmUser | null> {
   } catch {
     /* ignore */
   }
-  const initBudgetMs = skipZdbConnection() ? ZOHO_PAGES_INIT_TIMEOUT_MS : ZOHO_INIT_TIMEOUT_MS;
+  const initBudgetMs =
+    skipZdbConnection() && !inCrmWidgetFrame() ? ZOHO_PAGES_INIT_TIMEOUT_MS : ZOHO_INIT_TIMEOUT_MS;
   try {
     await Promise.race([
       sdk.embeddedApp.init(),
@@ -1437,12 +1438,23 @@ async function invokeCrmViaSdkHttp(request: ConnectionRequest): Promise<unknown>
     (typeof request.parameters === "object" && request.parameters && !Array.isArray(request.parameters)
       ? (request.parameters as Record<string, unknown>)
       : undefined);
+  const headers = request.headers && Object.keys(request.headers).length ? request.headers : undefined;
+  const body =
+    request.jsonBody ??
+    (request.rawBody != null && request.rawBody !== "" ? request.rawBody : undefined);
   const call = async (fn: unknown, label: string) => {
     if (typeof fn !== "function") throw new Error(`ZOHO.CRM.HTTP.${label} is not available.`);
-    return await (fn as (data: Record<string, unknown>) => Promise<unknown>)({
-      url,
-      ...(payload ? { params: payload } : {}),
-    });
+    const data: Record<string, unknown> = { url };
+    if (headers) data.headers = headers;
+    if (method === "GET" || method === "HEAD" || method === "DELETE") {
+      if (payload && !url.includes("?")) data.params = payload;
+    } else if (body != null) {
+      data.body = body;
+    } else if (payload) {
+      data.body = payload;
+      data.params = payload;
+    }
+    return await (fn as (data: Record<string, unknown>) => Promise<unknown>)(data);
   };
   try {
     if (method === "GET") return await call(http.get, "get");
@@ -1993,7 +2005,7 @@ async function zohoRestWithBearer(
     return data;
   } catch (err) {
     if (!isBrowserBlocked(err)) throw err;
-    if (skipZdbConnection()) {
+    if (!getSdk()?.CRM?.HTTP) {
       throw Object.assign(
         new Error("Zoho CRM API call from this page was blocked before the published Zoho access token could be used."),
         { status: 0 },
@@ -2001,13 +2013,22 @@ async function zohoRestWithBearer(
     }
     console.warn("Browser Zoho REST blocked; trying ZOHO.CRM.HTTP", path);
   }
-  return invokeCrmViaSdkHttp({
+  const httpResult = await invokeCrmViaSdkHttp({
     url,
     method,
     jsonBody: options.jsonBody,
-    parameters: options.query,
     headers,
   });
+  return crmHttpJson(httpResult);
+}
+
+function crmHttpJson(result: unknown): unknown {
+  const root = asRecord(result);
+  if (!root) return result;
+  if (root.data || root.users || root.info) return root;
+  const body = invokeBody(root);
+  if (body && typeof body === "object") return body;
+  return result;
 }
 
 function fetchCrmUsersFromPagesBootstrap(): CrmDirectoryUser[] {
@@ -2270,7 +2291,7 @@ async function fetchCrmUserById(id: string): Promise<CrmUserSignatureRecord | nu
   try {
     await initZohoWidget();
     const getUser = getSdk()?.CRM?.API?.getUser;
-    if (getUser && !skipZdbConnection()) {
+    if (getUser && (!skipZdbConnection() || inCrmWidgetFrame())) {
       const result = await getUser({ ID: userId });
       const rows = extractUserSignatureRecords(result);
       if (rows[0]) return rows[0];
@@ -2489,7 +2510,7 @@ export async function searchDealsCoql(claimNumber: string): Promise<Record<strin
 }
 
 export async function searchDeals(options: { Type: string; Query: string }): Promise<Record<string, unknown>[]> {
-  if (!skipZdbConnection()) {
+  if (!skipZdbConnection() || inCrmWidgetFrame()) {
     try {
       return await searchDealsViaSdk(options);
     } catch (error) {
@@ -2519,7 +2540,7 @@ export async function getDealForSendEmail(id: string): Promise<Record<string, un
   if (!recordId) return null;
   await initZohoWidget();
   const getRecord = getSdk()?.CRM?.API?.getRecord;
-  if (getRecord && !skipZdbConnection()) {
+  if (getRecord && (!skipZdbConnection() || inCrmWidgetFrame())) {
     try {
       const result = await getRecord({ Entity: "Deals", RecordID: recordId });
       const records = extractDealRecords(result);
@@ -2561,7 +2582,7 @@ export async function searchCarriers(options: { Type: string; Query: string }): 
   await initZohoWidget();
   const search = getSdk()?.CRM?.API?.searchRecord;
   for (const entity of CARRIER_MODULE_NAMES) {
-    if (search && !skipZdbConnection()) {
+    if (search && (!skipZdbConnection() || inCrmWidgetFrame())) {
       try {
         const result = await search({ Entity: entity, Type: options.Type, Query: options.Query });
         const records = extractCrmRecords(result);
@@ -2590,7 +2611,7 @@ export async function searchCarriers(options: { Type: string; Query: string }): 
 export async function searchAccounts(options: { Type: string; Query: string }): Promise<Record<string, unknown>[]> {
   await initZohoWidget();
   const search = getSdk()?.CRM?.API?.searchRecord;
-  if (search && !skipZdbConnection()) {
+  if (search && (!skipZdbConnection() || inCrmWidgetFrame())) {
     try {
       const result = await search({ Entity: "Accounts", Type: options.Type, Query: options.Query });
       const records = extractCrmRecords(result);
@@ -2617,7 +2638,7 @@ export async function searchAccounts(options: { Type: string; Query: string }): 
 export async function searchContacts(options: { Type: string; Query: string }): Promise<Record<string, unknown>[]> {
   await initZohoWidget();
   const search = getSdk()?.CRM?.API?.searchRecord;
-  if (search && !skipZdbConnection()) {
+  if (search && (!skipZdbConnection() || inCrmWidgetFrame())) {
     try {
       const result = await search({ Entity: "Contacts", Type: options.Type, Query: options.Query });
       const records = extractCrmRecords(result);
@@ -2647,7 +2668,7 @@ export async function getDeal(id: string): Promise<Record<string, unknown> | nul
   if (!recordId) return null;
   await initZohoWidget();
   const getRecord = getSdk()?.CRM?.API?.getRecord;
-  if (getRecord && !skipZdbConnection()) {
+  if (getRecord && (!skipZdbConnection() || inCrmWidgetFrame())) {
     try {
       const result = await getRecord({ Entity: "Deals", RecordID: recordId });
       const records = extractDealRecords(result);
@@ -2975,7 +2996,7 @@ async function searchModuleRecords(moduleName: string, claimNumber: string, deal
     { Type: "criteria", Query: `(Claim_List:equals:${claim})` },
     dealId ? { Type: "criteria", Query: `(Claim_List:equals:${dealId})` } : null,
   ].filter(Boolean) as Array<{ Type: string; Query: string }>;
-  if (search && !skipZdbConnection()) {
+  if (search && (!skipZdbConnection() || inCrmWidgetFrame())) {
     for (const query of queries) {
       try {
         const result = await search({ Entity: module, Type: query.Type, Query: query.Query });
@@ -3034,7 +3055,7 @@ async function fetchEntityRelatedRecords(
   const name = String(relatedList || "").trim();
   if (!module || !id || !name) return [];
   const getRelated = getSdk()?.CRM?.API?.getRelatedRecords;
-  if (getRelated && !skipZdbConnection()) {
+  if (getRelated && (!skipZdbConnection() || inCrmWidgetFrame())) {
     try {
       const result = await getRelated({
         Entity: module,
@@ -3127,7 +3148,7 @@ async function getCrmRecord(moduleName: string, recordId: string): Promise<Recor
   const id = String(recordId || "").trim();
   if (!module || !id) return null;
   const getRecord = getSdk()?.CRM?.API?.getRecord;
-  if (getRecord && !skipZdbConnection()) {
+  if (getRecord && (!skipZdbConnection() || inCrmWidgetFrame())) {
     try {
       const result = await getRecord({ Entity: module, RecordID: id });
       const records = extractCrmRecords(result);
@@ -5236,7 +5257,7 @@ async function searchCpasUsers(userId: string): Promise<CpasUserProfile | null> 
   ];
   const search = getSdk()?.CRM?.API?.searchRecord;
   for (const module of modules) {
-    if (search && !skipZdbConnection()) {
+    if (search && (!skipZdbConnection() || inCrmWidgetFrame())) {
       for (const query of queries) {
         try {
           const result = await search({ Entity: module, Type: query.Type, Query: query.Query });
@@ -5649,7 +5670,7 @@ async function insertCrmRecordZdb(entity: string, apiData: Record<string, unknow
 async function insertCrmRecord(entity: string, apiData: Record<string, unknown>): Promise<unknown> {
   await initZohoWidget();
   const insert = getSdk()?.CRM?.API?.insertRecord;
-  if (insert && !skipZdbConnection()) {
+  if (insert && (!skipZdbConnection() || inCrmWidgetFrame())) {
     try {
       const result = await withWriteTimeout(
         Promise.resolve(insert({ Entity: entity, APIData: apiData })),
@@ -5698,7 +5719,7 @@ async function getCrmModuleRecord(entity: string, recordId: string): Promise<Rec
   if (!id) return null;
   await initZohoWidget();
   const getRecord = getSdk()?.CRM?.API?.getRecord;
-  if (getRecord && !skipZdbConnection()) {
+  if (getRecord && (!skipZdbConnection() || inCrmWidgetFrame())) {
     try {
       const result = await getRecord({ Entity: entity, RecordID: id });
       const records = extractDealRecords(result);
@@ -5727,7 +5748,7 @@ async function updateCrmRecord(entity: string, recordId: string, fields: Record<
   if (!id) throw new Error(`Missing ${entity} id.`);
   await initZohoWidget();
   const update = getSdk()?.CRM?.API?.updateRecord;
-  if (update && !skipZdbConnection()) {
+  if (update && (!skipZdbConnection() || inCrmWidgetFrame())) {
     try {
       const result = await withWriteTimeout(
         Promise.resolve(
@@ -5777,7 +5798,7 @@ export async function insertDealNote(
     ...(owner ? { Owner: owner } : {}),
   };
   const insert = getSdk()?.CRM?.API?.insertRecord;
-  if (insert && !skipZdbConnection()) {
+  if (insert && (!skipZdbConnection() || inCrmWidgetFrame())) {
     try {
       const result = await withWriteTimeout(
         Promise.resolve(insert({ Entity: "Notes", APIData: sdkPayload })),
@@ -5802,7 +5823,7 @@ export async function insertDealNote(
 export async function insertConfidenceChange(fields: Record<string, unknown>): Promise<unknown> {
   await initZohoWidget();
   const insert = getSdk()?.CRM?.API?.insertRecord;
-  if (insert && !skipZdbConnection()) {
+  if (insert && (!skipZdbConnection() || inCrmWidgetFrame())) {
     try {
       const result = await withWriteTimeout(
         Promise.resolve(insert({ Entity: "Confidence_Changes", APIData: fields })),
