@@ -65,6 +65,10 @@ if (!/window\.__CARRIER_CRM_USERS__\s*=\s*\[/.test(config)) {
   fail("config.js must embed __CARRIER_CRM_USERS__ from build-time CRM API");
 } else ok("config Pages CRM users bootstrap");
 
+if (!/window\.__CARRIER_GRAPH_OAUTH__\s*=\s*\{/.test(config) || !/"access_token"\s*:/.test(config)) {
+  fail("config.js must embed __CARRIER_GRAPH_OAUTH__ with access_token from Zoho org var graph");
+} else ok("config Pages Graph bootstrap");
+
 if (/__CARRIER_PAGES_API__\s*=\s*"[^"]*zoho-helper/i.test(config)) {
   fail("config-pages must not point __CARRIER_PAGES_API__ at zoho-helper");
 } else ok("config no zoho-helper URL");

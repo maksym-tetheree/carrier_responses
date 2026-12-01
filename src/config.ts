@@ -90,6 +90,44 @@ export type PagesCrmUserBootstrap = {
   role?: string;
 };
 
+export type PagesGraphOauthBootstrap = {
+  tenant_id: string;
+  client_id: string;
+  client_secret: string;
+  scope: string;
+  grant_type: string;
+  access_token?: string;
+  access_token_expires_at?: number;
+  access_token_issued_at?: number;
+  mailbox?: string;
+};
+
+export function readPagesGraphOauthBootstrap(): PagesGraphOauthBootstrap | null {
+  if (typeof window === "undefined") return null;
+  const raw = window.__CARRIER_GRAPH_OAUTH__;
+  if (!raw || typeof raw !== "object") return null;
+  const tenant_id = String((raw as PagesGraphOauthBootstrap).tenant_id || "").trim();
+  const client_id = String((raw as PagesGraphOauthBootstrap).client_id || "").trim();
+  const client_secret = String((raw as PagesGraphOauthBootstrap).client_secret || "").trim();
+  if (!tenant_id || !client_id || !client_secret) return null;
+  const access_token = String((raw as PagesGraphOauthBootstrap).access_token || "").trim();
+  const access_token_expires_at = Number((raw as PagesGraphOauthBootstrap).access_token_expires_at || 0);
+  return {
+    tenant_id,
+    client_id,
+    client_secret,
+    scope: String((raw as PagesGraphOauthBootstrap).scope || "https://graph.microsoft.com/.default").trim(),
+    grant_type: String((raw as PagesGraphOauthBootstrap).grant_type || "client_credentials").trim(),
+    ...(access_token ? { access_token, access_token_expires_at } : {}),
+    mailbox: String((raw as PagesGraphOauthBootstrap).mailbox || getGraphMailbox()).trim(),
+  };
+}
+
+export function pagesPublishedGraphReady(): boolean {
+  const boot = readPagesGraphOauthBootstrap();
+  return Boolean(boot?.access_token && Number(boot.access_token_expires_at || 0) > Date.now() + 15_000);
+}
+
 export function readPagesCrmUsersBootstrap(): PagesCrmUserBootstrap[] {
   if (typeof window === "undefined") return [];
   const raw = window.__CARRIER_CRM_USERS__;

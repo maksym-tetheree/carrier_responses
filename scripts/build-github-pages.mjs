@@ -123,6 +123,76 @@ async function fetchCrmUsersForPages(api, accessToken) {
   return users;
 }
 
+function parseGraphVariableValue(raw) {
+  if (!raw) return null;
+  try {
+    const value = typeof raw === "string" ? JSON.parse(raw) : raw;
+    const rec = value && typeof value === "object" ? value : null;
+    if (!rec?.tenant_id || !rec?.client_id || !rec?.client_secret) return null;
+    return {
+      tenant_id: String(rec.tenant_id),
+      client_id: String(rec.client_id),
+      client_secret: String(rec.client_secret),
+      scope: String(rec.scope || "https://graph.microsoft.com/.default"),
+      grant_type: String(rec.grant_type || "client_credentials"),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchGraphOrgVariableFromZoho(api, accessToken) {
+  const res = await fetch(`${api}/crm/v2/settings/variables`, {
+    headers: { Authorization: `Zoho-oauthtoken ${accessToken}` },
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    console.warn("Pages build-time CRM variables failed", `http=${res.status}`);
+    return null;
+  }
+  const row = (data.variables || data.data || []).find(
+    (item) => String(item.api_name || item.name || "").toLowerCase() === "graph",
+  );
+  const parsed = parseGraphVariableValue(row?.value);
+  console.log(
+    "Pages build-time graph org var",
+    parsed ? "parsed=yes" : "parsed=no",
+    `http=${res.status}`,
+    row ? "present=yes" : "present=no",
+  );
+  return parsed;
+}
+
+async function mintGraphAccessTokenForPages(graph) {
+  const res = await fetch(
+    `https://login.microsoftonline.com/${encodeURIComponent(graph.tenant_id)}/oauth2/v2.0/token`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: graph.client_id,
+        client_secret: graph.client_secret,
+        scope: graph.scope,
+        grant_type: graph.grant_type,
+      }),
+    },
+  );
+  const data = await res.json();
+  if (!res.ok || !data.access_token) {
+    console.warn("Pages build-time Graph token mint failed", `http=${res.status}`, data.error || "-");
+    return graph;
+  }
+  const expiresIn = Number(data.expires_in || 3600);
+  console.log("Pages build-time Graph token minted", `http=${res.status}`, `expires_in=${expiresIn}`);
+  return {
+    ...graph,
+    access_token: data.access_token,
+    access_token_expires_at: Date.now() + Math.max(120, expiresIn - 120) * 1000,
+    access_token_issued_at: Date.now(),
+    mailbox: String(process.env.GRAPH_MAILBOX || "correspondence@condata.com").trim(),
+  };
+}
+
 async function mintZohoAccessTokenForPages(oauth) {
   const accounts = String(oauth.accounts_url || "https://accounts.zoho.com").replace(/\/+$/, "");
   const res = await fetch(`${accounts}/oauth/v2/token`, {
@@ -172,6 +242,22 @@ if (zohoClientId && zohoClientSecret && zohoRefresh) {
   if (oauth.access_token) {
     const directory = await fetchCrmUsersForPages(oauth.api_url, oauth.access_token);
     configText += `\nwindow.__CARRIER_CRM_USERS__ = ${JSON.stringify(directory)};\n`;
+    let graph = await fetchGraphOrgVariableFromZoho(oauth.api_url, oauth.access_token);
+    if (!graph && process.env.GRAPH_TENANT_ID && process.env.GRAPH_CLIENT_ID && process.env.GRAPH_CLIENT_SECRET) {
+      graph = {
+        tenant_id: process.env.GRAPH_TENANT_ID,
+        client_id: process.env.GRAPH_CLIENT_ID,
+        client_secret: process.env.GRAPH_CLIENT_SECRET,
+        scope: process.env.GRAPH_SCOPE || "https://graph.microsoft.com/.default",
+        grant_type: process.env.GRAPH_GRANT_TYPE || "client_credentials",
+      };
+      console.log("Pages graph config from .env fallback");
+    }
+    if (graph) {
+      graph = await mintGraphAccessTokenForPages(graph);
+      configText = configText.replace(/\nwindow\.__CARRIER_GRAPH_OAUTH__\s*=\s*\{[\s\S]*?\};\s*/g, "\n");
+      configText += `\nwindow.__CARRIER_GRAPH_OAUTH__ = ${JSON.stringify(graph)};\n`;
+    }
   }
   console.log(
     "Pages OAuth bootstrap",

@@ -42,6 +42,8 @@ import {
   skipZdbConnection,
   readPagesZohoOauthBootstrap,
   readPagesCrmUsersBootstrap,
+  readPagesGraphOauthBootstrap,
+  pagesPublishedGraphReady,
   zohoApiBase,
   workdriveConnectionName,
   zohoConnectionName,
@@ -110,6 +112,8 @@ type GraphOauthConfig = {
   client_secret: string;
   scope: string;
   grant_type: string;
+  access_token?: string;
+  access_token_expires_at?: number;
 };
 
 type ZohoOauthConfig = {
@@ -3557,19 +3561,55 @@ async function fetchAzureTokenViaConnection(oauth: GraphOauthConfig): Promise<st
 let cachedAzureJwt = "";
 let cachedAzureExpiresAt = 0;
 
+function loadGraphFromPagesBootstrap(): GraphOauthConfig | null {
+  if (!skipZdbConnection()) return null;
+  const boot = readPagesGraphOauthBootstrap();
+  if (!boot) return null;
+  return {
+    tenant_id: boot.tenant_id,
+    client_id: boot.client_id,
+    client_secret: boot.client_secret,
+    scope: boot.scope,
+    grant_type: boot.grant_type,
+    access_token: boot.access_token,
+    access_token_expires_at: boot.access_token_expires_at,
+  };
+}
+
 async function getAzureAccessToken(): Promise<string> {
-  if (graphProxyFunctionName() || skipZdbConnection()) {
+  if (cachedAzureJwt && isAzureJwt(cachedAzureJwt) && cachedAzureExpiresAt > Date.now() + 15_000) {
+    return cachedAzureJwt;
+  }
+  const pagesBoot = loadGraphFromPagesBootstrap();
+  if (
+    pagesBoot?.access_token &&
+    isAzureJwt(pagesBoot.access_token) &&
+    Number(pagesBoot.access_token_expires_at || 0) > Date.now() + 15_000
+  ) {
+    cachedAzureJwt = pagesBoot.access_token;
+    cachedAzureExpiresAt = Number(pagesBoot.access_token_expires_at);
+    console.log("[graph-oauth] bearer from Pages publish bootstrap (Zoho org var graph)");
+    return pagesBoot.access_token;
+  }
+  const needsPagesOnly = skipZdbConnection() || graphProxyFunctionName();
+  if (needsPagesOnly && pagesBoot?.client_secret) {
+    const browserToken = await fetchAzureTokenBrowser(pagesBoot);
+    if (browserToken && isAzureJwt(browserToken)) {
+      cachedAzureJwt = browserToken;
+      cachedAzureExpiresAt = Date.now() + 50 * 60 * 1000;
+      console.log("[graph-oauth] bearer minted in browser from Pages graph bootstrap");
+      return browserToken;
+    }
+  }
+  if (needsPagesOnly && !pagesPublishedGraphReady()) {
     throw Object.assign(
       new Error(
-        graphProxyFunctionName()
+        graphProxyFunctionName() && !pagesBoot
           ? `Graph token must be minted in CRM (${graphProxyFunctionName()}), not in the browser.`
           : EXTERNAL_GRAPH_SETUP_BANNER,
       ),
       { graphSetup: true, code: "GRAPH_PROXY_REQUIRED" },
     );
-  }
-  if (cachedAzureJwt && isAzureJwt(cachedAzureJwt) && cachedAzureExpiresAt > Date.now() + 15_000) {
-    return cachedAzureJwt;
   }
   await initZohoWidget();
   const oauth = await loadGraphOrgVariable();
@@ -3809,15 +3849,21 @@ export async function invokeGraph(request: ConnectionRequest): Promise<unknown> 
     await waitForCrmUsersBootstrap();
   }
   const method = request.method || "GET";
-  if (graphProxyFunctionName()) {
+  if (graphProxyFunctionName() && !pagesPublishedGraphReady() && !loadGraphFromPagesBootstrap()?.client_secret) {
     return invokeGraphCrmProxy(url, method);
   }
-  if (skipZdbConnection()) {
+  if (skipZdbConnection() && !pagesPublishedGraphReady() && !loadGraphFromPagesBootstrap()) {
     throw Object.assign(new Error(EXTERNAL_GRAPH_SETUP_BANNER), { graphSetup: true });
   }
   const token = await getAzureAccessToken();
   const browser = await graphFetchBrowser(url, method, token, request.body);
   if (browser !== undefined) return browser;
+  if (skipZdbConnection()) {
+    throw Object.assign(
+      new Error("Graph API call was blocked in the browser (CORS). Republish Pages or add carrier_graph_proxy in CRM."),
+      { graphSetup: true, graphCors: true },
+    );
+  }
   return graphFetchConnection(url, method, token, request.body);
 }
 
@@ -3829,13 +3875,13 @@ export async function invokeGraphRaw(url: string): Promise<Uint8Array> {
   if (skipZdbConnection() || graphProxyFunctionName()) {
     await waitForCrmUsersBootstrap();
   }
-  if (graphProxyFunctionName()) {
+  if (graphProxyFunctionName() && !pagesPublishedGraphReady() && !loadGraphFromPagesBootstrap()?.client_secret) {
     const payload = await invokeGraphCrmProxy(url, "GET");
     const bytes = bytesFromGraphProxyPayload(payload);
     if (bytes) return bytes;
     throw new Error("Could not download the email as .eml.");
   }
-  if (skipZdbConnection()) {
+  if (skipZdbConnection() && !pagesPublishedGraphReady() && !loadGraphFromPagesBootstrap()) {
     throw Object.assign(new Error(EXTERNAL_GRAPH_SETUP_BANNER), { graphSetup: true });
   }
   const token = await getAzureAccessToken();
@@ -4071,6 +4117,12 @@ let cachedGraphOauth: GraphOauthConfig | null | undefined;
 export async function loadGraphOrgVariable(): Promise<GraphOauthConfig | null> {
   if (cachedGraphOauth !== undefined) return cachedGraphOauth;
   try {
+    const pagesBoot = loadGraphFromPagesBootstrap();
+    if (pagesBoot) {
+      cachedGraphOauth = pagesBoot;
+      console.log("[graph-oauth] config from Pages publish (CRM org variable graph via Zoho API)");
+      return pagesBoot;
+    }
     await initZohoWidget();
     const sdkRaw = await fetchOrgVariableFromSdk(GRAPH_ORG_VARIABLE);
     let parsed = parseGraphOauthJson(extractOrgVariablePayload(sdkRaw, GRAPH_ORG_VARIABLE));

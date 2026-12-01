@@ -20,6 +20,17 @@ declare global {
     __CARRIER_WEB_TAB__?: string;
     __CARRIER_WIDGET_MODE__?: string;
     __CARRIER_SKIP_ZDBCONNECTION__?: string;
+    __CARRIER_GRAPH_OAUTH__?: {
+      tenant_id?: string;
+      client_id?: string;
+      client_secret?: string;
+      scope?: string;
+      grant_type?: string;
+      access_token?: string;
+      access_token_expires_at?: number;
+      access_token_issued_at?: number;
+      mailbox?: string;
+    };
     __CARRIER_CRM_USERS__?: Array<{
       email?: string;
       name?: string;
