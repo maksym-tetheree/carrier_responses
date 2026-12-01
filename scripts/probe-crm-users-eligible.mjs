@@ -1,5 +1,5 @@
 /**
- * Mint Zoho access_token from .env refresh_token, list ActiveUsers with roles.
+ * No zdbconnection: refresh_token → Zoho-oauthtoken → GET /crm/v2/users (Zoho REST).
  * Prints counts and masked emails only (no tokens or secrets).
  * Run: node scripts/probe-crm-users-eligible.mjs
  */

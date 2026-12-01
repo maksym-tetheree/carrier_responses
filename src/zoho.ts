@@ -40,7 +40,6 @@ import {
   graphProxyFunctionName,
   pagesApiBase,
   skipZdbConnection,
-  useStandaloneGraphProxy,
   zohoApiBase,
   workdriveConnectionName,
   zohoConnectionName,
@@ -1525,7 +1524,7 @@ export async function invokeConnection(name: string, request: ConnectionRequest)
   if (microsoftUrl && skipZdbConnection()) {
     throw Object.assign(
       new Error(
-        useStandaloneGraphProxy()
+        graphProxyFunctionName()
           ? `Microsoft Graph must use CRM function ${graphProxyFunctionName()}, not zdbconnection.`
           : EXTERNAL_GRAPH_SETUP_BANNER,
       ),
@@ -1866,6 +1865,87 @@ function usersHaveMore(result: unknown): boolean {
   return info.more_records === true || String(info.more_records).toLowerCase() === "true";
 }
 
+async function zohoRestWithBearer(
+  path: string,
+  options: { method?: string; query?: Record<string, string>; jsonBody?: Record<string, unknown> },
+): Promise<unknown> {
+  const { token, api } = await getZohoBearerToken();
+  const query = options.query ? `?${new URLSearchParams(options.query).toString()}` : "";
+  const url = `${api}${path}${query}`;
+  const method = String(options.method || "GET").toUpperCase();
+  const headers: Record<string, string> = { Authorization: `Zoho-oauthtoken ${token}` };
+  if (options.jsonBody) headers["Content-Type"] = "application/json";
+  try {
+    const res = await withInvokeTimeout(
+      fetch(url, {
+        method,
+        headers,
+        body: options.jsonBody ? JSON.stringify(options.jsonBody) : undefined,
+      }),
+      `Zoho REST ${method} ${path}`,
+      GRAPH_HOP_TIMEOUT_MS,
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw Object.assign(new Error(`Zoho API ${path} failed (${res.status})`), { status: res.status, zoho: data });
+    }
+    return data;
+  } catch (err) {
+    if (!isBrowserBlocked(err)) throw err;
+    console.warn("Browser Zoho REST blocked; trying ZOHO.CRM.HTTP", path);
+  }
+  return invokeCrmViaSdkHttp({
+    url,
+    method,
+    jsonBody: options.jsonBody,
+    parameters: options.query,
+    headers,
+  });
+}
+
+/** refresh_token → Zoho-oauthtoken → CRM REST (no zdbconnection). */
+async function fetchCrmUsersViaZohoBearerCoql(): Promise<CrmDirectoryUser[]> {
+  const select_query =
+    "select id, email, full_name, status, role.name from users where status='active' limit 200";
+  for (const version of ["v2", "v5", "v6"] as const) {
+    try {
+      const result = await zohoRestWithBearer(`/crm/${version}/coql`, {
+        method: "POST",
+        jsonBody: { select_query },
+      });
+      const users = extractCrmUsers(result);
+      if (users.length) {
+        console.log("[zoho] CRM users via bearer COQL", version, users.length);
+        return users;
+      }
+    } catch (error) {
+      console.warn(`Bearer COQL users failed (${version})`, error);
+    }
+  }
+  return [];
+}
+
+/** refresh_token → Zoho-oauthtoken → GET /crm/v2/users (no zdbconnection). */
+async function fetchCrmUsersViaZohoBearer(): Promise<CrmDirectoryUser[]> {
+  const collected: CrmDirectoryUser[] = [];
+  for (let page = 1; page <= 10; page++) {
+    const query = {
+      type: "ActiveUsers",
+      page: String(page),
+      per_page: "200",
+      $fields: "id,full_name,email,status,role,alias",
+    };
+    const result = await zohoRestWithBearer("/crm/v2/users", { query });
+    const pageUsers = extractCrmUsers(result);
+    collected.push(...pageUsers);
+    if (!usersHaveMore(result) || !pageUsers.length) break;
+  }
+  if (collected.length) {
+    console.log("[zoho] CRM users via bearer REST", collected.length);
+  }
+  return collected;
+}
+
 /** Active users with role via COQL (roles included when REST $fields is blocked). */
 async function fetchCrmUsersViaCoql(): Promise<CrmDirectoryUser[]> {
   const select_query =
@@ -1937,12 +2017,24 @@ function crmUsersIncludeRoles(users: CrmDirectoryUser[]): boolean {
 export async function fetchCrmUsers(): Promise<CrmDirectoryUser[]> {
   try {
   /** COQL / Users GET include role; SDK getAllUsers often omits role (→ empty dropdown). */
-  const attempts: Array<() => Promise<CrmDirectoryUser[]>> = [
-    () => fetchCrmUsersViaCoql(),
-    () => fetchCrmUsersViaConnection("/crm/v2/users"),
-    () => fetchCrmUsersViaConnection("/crm/v3/users"),
-    () => fetchCrmUsersViaSdk(),
+  const bearerFirst: Array<() => Promise<CrmDirectoryUser[]>> = [
+    () => fetchCrmUsersViaZohoBearerCoql(),
+    () => fetchCrmUsersViaZohoBearer(),
   ];
+  const attempts: Array<() => Promise<CrmDirectoryUser[]>> = skipZdbConnection()
+    ? [
+        ...bearerFirst,
+        () => fetchCrmUsersViaCoql(),
+        () => fetchCrmUsersViaConnection("/crm/v2/users"),
+        () => fetchCrmUsersViaConnection("/crm/v3/users"),
+        () => fetchCrmUsersViaSdk(),
+      ]
+    : [
+        () => fetchCrmUsersViaCoql(),
+        () => fetchCrmUsersViaConnection("/crm/v2/users"),
+        () => fetchCrmUsersViaConnection("/crm/v3/users"),
+        () => fetchCrmUsersViaSdk(),
+      ];
   let fallback: CrmDirectoryUser[] = [];
   for (const attempt of attempts) {
     try {
@@ -3450,10 +3542,10 @@ let cachedAzureJwt = "";
 let cachedAzureExpiresAt = 0;
 
 async function getAzureAccessToken(): Promise<string> {
-  if (useStandaloneGraphProxy() || skipZdbConnection()) {
+  if (graphProxyFunctionName() || skipZdbConnection()) {
     throw Object.assign(
       new Error(
-        useStandaloneGraphProxy()
+        graphProxyFunctionName()
           ? `Graph token must be minted in CRM (${graphProxyFunctionName()}), not in the browser.`
           : EXTERNAL_GRAPH_SETUP_BANNER,
       ),
@@ -3697,11 +3789,11 @@ export async function invokeGraph(request: ConnectionRequest): Promise<unknown> 
   if (!/graph\.microsoft\.com/i.test(url)) {
     throw new Error("invokeGraph is only for Microsoft Graph URLs.");
   }
-  if (skipZdbConnection() || useStandaloneGraphProxy()) {
+  if (skipZdbConnection() || graphProxyFunctionName()) {
     await waitForCrmUsersBootstrap();
   }
   const method = request.method || "GET";
-  if (useStandaloneGraphProxy()) {
+  if (graphProxyFunctionName()) {
     return invokeGraphCrmProxy(url, method);
   }
   if (skipZdbConnection()) {
@@ -3718,10 +3810,10 @@ export async function invokeGraphRaw(url: string): Promise<Uint8Array> {
   if (!/graph\.microsoft\.com/i.test(url)) {
     throw new Error("invokeGraph is only for Microsoft Graph URLs.");
   }
-  if (skipZdbConnection() || useStandaloneGraphProxy()) {
+  if (skipZdbConnection() || graphProxyFunctionName()) {
     await waitForCrmUsersBootstrap();
   }
-  if (useStandaloneGraphProxy()) {
+  if (graphProxyFunctionName()) {
     const payload = await invokeGraphCrmProxy(url, "GET");
     const bytes = bytesFromGraphProxyPayload(payload);
     if (bytes) return bytes;
@@ -4479,7 +4571,11 @@ function zohoTokenQueryUrl(oauth: ZohoOauthConfig): string {
 function zohoTokenHopError(lastError: unknown): Error {
   const blob = `${lastError instanceof Error ? lastError.message : ""} ${compactJson(lastError)}`;
   if (/whitelist|white.?listed|not allowed|untrusted|accounts\.zoho/i.test(blob)) {
-    return new Error("Could not reach accounts.zoho.com to generate a Zoho bearer token. Allow accounts.zoho.com on connection zdbconnection.");
+    return new Error(
+      skipZdbConnection()
+        ? "Could not reach accounts.zoho.com to mint Zoho-oauthtoken. Use ZOHO.CRM.HTTP from the CRM web tab or set org variables ZOHO_CLIENT_ID / ZOHO_CLIENT_SECRET / ZOHO_REFRESH_TOKEN."
+        : "Could not reach accounts.zoho.com to generate a Zoho bearer token. Allow accounts.zoho.com on connection zdbconnection.",
+    );
   }
   if (/invalid_client|invalid_code|invalid_grant/i.test(blob)) {
     return new Error("Zoho rejected ZOHO_CLIENT_ID / ZOHO_CLIENT_SECRET / ZOHO_REFRESH_TOKEN.");
@@ -4597,11 +4693,12 @@ function isZohoBearerAuthFailure(err: unknown): boolean {
 }
 
 async function regenerateZohoBearerToken(oauth: ZohoOauthConfig): Promise<string> {
-  const token =
-    (await fetchZohoBearerViaHttp(oauth)) ||
-    (await fetchZohoBearerViaInvokeUrl(oauth)) ||
-    (await fetchZohoBearerBrowser(oauth)) ||
-    (await fetchZohoBearerViaConnection(oauth));
+  const token = skipZdbConnection()
+    ? (await fetchZohoBearerViaHttp(oauth)) || (await fetchZohoBearerBrowser(oauth))
+    : (await fetchZohoBearerViaHttp(oauth)) ||
+      (await fetchZohoBearerViaInvokeUrl(oauth)) ||
+      (await fetchZohoBearerBrowser(oauth)) ||
+      (await fetchZohoBearerViaConnection(oauth));
   if (!token) {
     throw zohoTokenHopError(
       new Error("Could not generate a Zoho bearer token from ZOHO_CLIENT_ID / ZOHO_CLIENT_SECRET / ZOHO_REFRESH_TOKEN."),

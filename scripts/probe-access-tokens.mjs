@@ -1,6 +1,6 @@
 /**
  * Prove Zoho + Microsoft Graph access tokens mint and API calls succeed.
- * Uses .env only — no new Zoho Deluge. Never prints secrets or raw tokens.
+ * No zdbconnection: OAuth token endpoints + Zoho REST + Graph REST. Never prints secrets.
  * Run: node scripts/probe-access-tokens.mjs
  */
 import dotenv from "dotenv";

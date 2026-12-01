@@ -112,26 +112,8 @@ export function pagesApiBase(): string {
   return trimSlash(windowConfig("__CARRIER_PAGES_API__") || "");
 }
 
-/** GitHub Pages widget embedded in a Zoho CRM web tab (existing connections + org vars only). */
-export function embeddedInZohoCrmTab(): boolean {
-  if (typeof window === "undefined") return false;
-  try {
-    return window.self !== window.top;
-  } catch {
-    return true;
-  }
-}
-
-/**
- * Deluge carrier_graph_proxy is for raw github.io only. Inside a CRM web tab use zdbconnection + org variable graph.
- */
-export function useStandaloneGraphProxy(): boolean {
-  return Boolean(graphProxyFunctionName()) && !embeddedInZohoCrmTab();
-}
-
 /** External widget hosting: never CONNECTION.invoke(zdbconnection); Graph via Deluge proxy only. */
 export function skipZdbConnection(): boolean {
-  if (embeddedInZohoCrmTab()) return false;
   if (graphProxyFunctionName()) return true;
   if (windowConfig("__CARRIER_SKIP_ZDBCONNECTION__")) return true;
   const mode = windowConfig("__CARRIER_WIDGET_MODE__");
