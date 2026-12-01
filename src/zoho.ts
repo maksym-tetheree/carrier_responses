@@ -40,6 +40,7 @@ import {
   graphProxyFunctionName,
   pagesApiBase,
   skipZdbConnection,
+  useStandaloneGraphProxy,
   zohoApiBase,
   workdriveConnectionName,
   zohoConnectionName,
@@ -1524,7 +1525,7 @@ export async function invokeConnection(name: string, request: ConnectionRequest)
   if (microsoftUrl && skipZdbConnection()) {
     throw Object.assign(
       new Error(
-        graphProxyFunctionName()
+        useStandaloneGraphProxy()
           ? `Microsoft Graph must use CRM function ${graphProxyFunctionName()}, not zdbconnection.`
           : EXTERNAL_GRAPH_SETUP_BANNER,
       ),
@@ -3449,10 +3450,10 @@ let cachedAzureJwt = "";
 let cachedAzureExpiresAt = 0;
 
 async function getAzureAccessToken(): Promise<string> {
-  if (graphProxyFunctionName() || skipZdbConnection()) {
+  if (useStandaloneGraphProxy() || skipZdbConnection()) {
     throw Object.assign(
       new Error(
-        graphProxyFunctionName()
+        useStandaloneGraphProxy()
           ? `Graph token must be minted in CRM (${graphProxyFunctionName()}), not in the browser.`
           : EXTERNAL_GRAPH_SETUP_BANNER,
       ),
@@ -3696,11 +3697,11 @@ export async function invokeGraph(request: ConnectionRequest): Promise<unknown> 
   if (!/graph\.microsoft\.com/i.test(url)) {
     throw new Error("invokeGraph is only for Microsoft Graph URLs.");
   }
-  if (skipZdbConnection() || graphProxyFunctionName()) {
+  if (skipZdbConnection() || useStandaloneGraphProxy()) {
     await waitForCrmUsersBootstrap();
   }
   const method = request.method || "GET";
-  if (graphProxyFunctionName()) {
+  if (useStandaloneGraphProxy()) {
     return invokeGraphCrmProxy(url, method);
   }
   if (skipZdbConnection()) {
@@ -3717,10 +3718,10 @@ export async function invokeGraphRaw(url: string): Promise<Uint8Array> {
   if (!/graph\.microsoft\.com/i.test(url)) {
     throw new Error("invokeGraph is only for Microsoft Graph URLs.");
   }
-  if (skipZdbConnection() || graphProxyFunctionName()) {
+  if (skipZdbConnection() || useStandaloneGraphProxy()) {
     await waitForCrmUsersBootstrap();
   }
-  if (graphProxyFunctionName()) {
+  if (useStandaloneGraphProxy()) {
     const payload = await invokeGraphCrmProxy(url, "GET");
     const bytes = bytesFromGraphProxyPayload(payload);
     if (bytes) return bytes;
