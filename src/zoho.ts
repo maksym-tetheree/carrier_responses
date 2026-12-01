@@ -1924,36 +1924,36 @@ async function fetchCrmUsersViaSdk(): Promise<CrmDirectoryUser[]> {
   return extractCrmUsers(result);
 }
 
+/** Dropdown needs CRM role names; SDK getAllUsers often returns users with blank role. */
+function crmUsersIncludeRoles(users: CrmDirectoryUser[]): boolean {
+  return users.some((user) => String(user.role || "").trim().length > 0);
+}
+
 /**
  * Active Zoho CRM users (full_name, email, role) via zdbconnection GET /crm/v2/users?type=ActiveUsers.
  * Fallback: v3, then ZOHO.CRM.API.getAllUsers({ Type: "ActiveUsers" }).
  */
 export async function fetchCrmUsers(): Promise<CrmDirectoryUser[]> {
   try {
-  /** CONNECTION GET includes role in $fields; SDK getAllUsers often omits role (→ empty dropdown). */
-  const attempts: Array<() => Promise<CrmDirectoryUser[]>> =
-    skipZdbConnection() && inCrmWidgetFrame()
-      ? [
-          () => fetchCrmUsersViaSdk(),
-          () => fetchCrmUsersViaCoql(),
-          () => fetchCrmUsersViaConnection("/crm/v2/users"),
-          () => fetchCrmUsersViaConnection("/crm/v3/users"),
-        ]
-      : [
-          () => fetchCrmUsersViaCoql(),
-          () => fetchCrmUsersViaConnection("/crm/v2/users"),
-          () => fetchCrmUsersViaConnection("/crm/v3/users"),
-          () => fetchCrmUsersViaSdk(),
-        ];
+  /** COQL / Users GET include role; SDK getAllUsers often omits role (→ empty dropdown). */
+  const attempts: Array<() => Promise<CrmDirectoryUser[]>> = [
+    () => fetchCrmUsersViaCoql(),
+    () => fetchCrmUsersViaConnection("/crm/v2/users"),
+    () => fetchCrmUsersViaConnection("/crm/v3/users"),
+    () => fetchCrmUsersViaSdk(),
+  ];
+  let fallback: CrmDirectoryUser[] = [];
   for (const attempt of attempts) {
     try {
       const users = await attempt();
-      if (users.length) return users;
+      if (!users.length) continue;
+      if (crmUsersIncludeRoles(users)) return users;
+      if (!fallback.length) fallback = users;
     } catch (error) {
       console.warn("Zoho CRM users lookup failed", error);
     }
   }
-  return [];
+  return fallback;
   } finally {
     markCrmUsersBootstrapDone();
   }
