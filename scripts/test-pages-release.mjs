@@ -82,6 +82,10 @@ if (!/window\.__CARRIER_PAGES_API__\s*=\s*"";/.test(config)) {
   fail("config.js must leave __CARRIER_PAGES_API__ empty (CRM via Zoho SDK)");
 } else ok("config empty pages API");
 
+if (!/published Zoho access token/.test(widget)) {
+  fail("widget.js must call Zoho CRM with the published access token instead of zdbconnection");
+} else ok("widget CRM uses published Zoho access token");
+
 if (!/Do not use zdbconnection|GRAPH_PROXY_REQUIRED|cannot use CONNECTION\.invoke\(zdbconnection\)/.test(widget)) {
   fail("widget.js must block zdbconnection on external hosting");
 } else ok("widget blocks zdbconnection");

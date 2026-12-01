@@ -190,8 +190,13 @@ export async function lookupSendEmailClaims(numbers: string[]): Promise<SendEmai
         const record = await getDealForSendEmail(link.dealId);
         const row = rowFromRecord(link.number, record, record ? undefined : link.searchError || "Could not load deal");
         if (record) {
-          const carrierOwner = await fetchCarrierOwnerForDeal(record);
-          return { ...row, owner: carrierOwner || "—" };
+          let owner = "—";
+          try {
+            owner = (await fetchCarrierOwnerForDeal(record)) || "—";
+          } catch {
+            owner = "—";
+          }
+          return { ...row, owner };
         }
         return row;
       } catch (error) {

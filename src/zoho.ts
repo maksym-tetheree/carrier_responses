@@ -1541,6 +1541,70 @@ async function invokeViaPagesProxy(name: string, request: ConnectionRequest): Pr
   return connectionEnvelope(Boolean(envelope.ok), Number(envelope.status || res.status || 200), envelope.data);
 }
 
+function zohoRestPartsFromRequest(request: ConnectionRequest): {
+  path: string;
+  method: string;
+  query?: Record<string, string>;
+  jsonBody?: Record<string, unknown>;
+} | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(request.url);
+  } catch {
+    return null;
+  }
+  if (!/zohoapis\.com$/i.test(parsed.hostname)) return null;
+  const method = String(request.method || request.type || "GET").toUpperCase();
+  const query: Record<string, string> = {};
+  parsed.searchParams.forEach((value, key) => {
+    query[key] = value;
+  });
+  let jsonBody: Record<string, unknown> | undefined;
+  if (request.jsonBody && typeof request.jsonBody === "object") {
+    jsonBody = request.jsonBody;
+  } else if (typeof request.jsonBody === "string" && request.jsonBody.trim()) {
+    try {
+      const parsedBody = JSON.parse(request.jsonBody) as unknown;
+      if (parsedBody && typeof parsedBody === "object" && !Array.isArray(parsedBody)) {
+        jsonBody = parsedBody as Record<string, unknown>;
+      }
+    } catch {
+      /* query/body below */
+    }
+  }
+  const params =
+    request.parameters && typeof request.parameters === "object" && !Array.isArray(request.parameters)
+      ? (request.parameters as Record<string, unknown>)
+      : null;
+  if (params) {
+    const asQuery = method === "GET" || method === "HEAD" || method === "DELETE";
+    if (asQuery) {
+      for (const [key, value] of Object.entries(params)) {
+        if (value == null || value === "") continue;
+        query[key] = typeof value === "string" ? value : String(value);
+      }
+    } else if (!jsonBody) {
+      jsonBody = { ...params };
+    }
+  }
+  if (
+    !jsonBody &&
+    request.body &&
+    typeof request.body === "object" &&
+    !Array.isArray(request.body) &&
+    method !== "GET" &&
+    method !== "HEAD"
+  ) {
+    jsonBody = request.body as Record<string, unknown>;
+  }
+  return {
+    path: parsed.pathname,
+    method,
+    query: Object.keys(query).length ? query : undefined,
+    jsonBody,
+  };
+}
+
 export async function invokeConnection(name: string, request: ConnectionRequest): Promise<unknown> {
   const microsoftUrl = /graph\.microsoft\.com|login\.microsoftonline\.com/i.test(request.url);
   if (microsoftUrl && skipZdbConnection()) {
@@ -1597,6 +1661,19 @@ export async function invokeConnection(name: string, request: ConnectionRequest)
   const timeoutMs = request.timeoutMs && request.timeoutMs > 0 ? request.timeoutMs : GRAPH_HOP_TIMEOUT_MS;
 
   let response: unknown;
+  const pagesBearer = skipZdbConnection() && /zohoapis\./i.test(request.url) && !microsoftUrl && !request.files
+    ? zohoRestPartsFromRequest(request)
+    : null;
+  if (pagesBearer) {
+    if (!quietOAuthLogs()) {
+      console.log("[zoho] CRM via published Zoho access token", pagesBearer.method, pagesBearer.path);
+    }
+    return zohoRestWithBearer(pagesBearer.path, {
+      method: pagesBearer.method,
+      query: pagesBearer.query,
+      jsonBody: pagesBearer.jsonBody,
+    });
+  }
   if (pagesProxyEligible(request, microsoftUrl)) {
     response = await invokeViaPagesProxy(name, request);
   } else if (skipZdbConnection() && inCrmWidgetFrame() && /(?:zohoapis\.|accounts\.zoho\.)/i.test(request.url)) {
@@ -1907,13 +1984,21 @@ async function zohoRestWithBearer(
       `Zoho REST ${method} ${path}`,
       GRAPH_HOP_TIMEOUT_MS,
     );
+    if (res.status === 204) return { data: [] };
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw Object.assign(new Error(`Zoho API ${path} failed (${res.status})`), { status: res.status, zoho: data });
+      const zohoMessage = zohoMessageOf(asRecord(data) || {}) || `Zoho API ${path} failed (${res.status})`;
+      throw Object.assign(new Error(zohoMessage), { status: res.status, zoho: data });
     }
     return data;
   } catch (err) {
     if (!isBrowserBlocked(err)) throw err;
+    if (skipZdbConnection()) {
+      throw Object.assign(
+        new Error("Zoho CRM API call from this page was blocked before the published Zoho access token could be used."),
+        { status: 0 },
+      );
+    }
     console.warn("Browser Zoho REST blocked; trying ZOHO.CRM.HTTP", path);
   }
   return invokeCrmViaSdkHttp({
@@ -2185,7 +2270,7 @@ async function fetchCrmUserById(id: string): Promise<CrmUserSignatureRecord | nu
   try {
     await initZohoWidget();
     const getUser = getSdk()?.CRM?.API?.getUser;
-    if (getUser) {
+    if (getUser && !skipZdbConnection()) {
       const result = await getUser({ ID: userId });
       const rows = extractUserSignatureRecords(result);
       if (rows[0]) return rows[0];
@@ -2404,10 +2489,12 @@ export async function searchDealsCoql(claimNumber: string): Promise<Record<strin
 }
 
 export async function searchDeals(options: { Type: string; Query: string }): Promise<Record<string, unknown>[]> {
-  try {
-    return await searchDealsViaSdk(options);
-  } catch (error) {
-    console.warn("ZOHO.CRM.API.searchRecord failed; trying zdbconnection Deals/search", options, error);
+  if (!skipZdbConnection()) {
+    try {
+      return await searchDealsViaSdk(options);
+    } catch (error) {
+      console.warn("ZOHO.CRM.API.searchRecord failed; trying CRM REST Deals/search", options, error);
+    }
   }
   try {
     return await searchDealsViaConnection(options);
@@ -2432,7 +2519,7 @@ export async function getDealForSendEmail(id: string): Promise<Record<string, un
   if (!recordId) return null;
   await initZohoWidget();
   const getRecord = getSdk()?.CRM?.API?.getRecord;
-  if (getRecord) {
+  if (getRecord && !skipZdbConnection()) {
     try {
       const result = await getRecord({ Entity: "Deals", RecordID: recordId });
       const records = extractDealRecords(result);
@@ -2474,7 +2561,7 @@ export async function searchCarriers(options: { Type: string; Query: string }): 
   await initZohoWidget();
   const search = getSdk()?.CRM?.API?.searchRecord;
   for (const entity of CARRIER_MODULE_NAMES) {
-    if (search) {
+    if (search && !skipZdbConnection()) {
       try {
         const result = await search({ Entity: entity, Type: options.Type, Query: options.Query });
         const records = extractCrmRecords(result);
@@ -2503,7 +2590,7 @@ export async function searchCarriers(options: { Type: string; Query: string }): 
 export async function searchAccounts(options: { Type: string; Query: string }): Promise<Record<string, unknown>[]> {
   await initZohoWidget();
   const search = getSdk()?.CRM?.API?.searchRecord;
-  if (search) {
+  if (search && !skipZdbConnection()) {
     try {
       const result = await search({ Entity: "Accounts", Type: options.Type, Query: options.Query });
       const records = extractCrmRecords(result);
@@ -2530,7 +2617,7 @@ export async function searchAccounts(options: { Type: string; Query: string }): 
 export async function searchContacts(options: { Type: string; Query: string }): Promise<Record<string, unknown>[]> {
   await initZohoWidget();
   const search = getSdk()?.CRM?.API?.searchRecord;
-  if (search) {
+  if (search && !skipZdbConnection()) {
     try {
       const result = await search({ Entity: "Contacts", Type: options.Type, Query: options.Query });
       const records = extractCrmRecords(result);
@@ -2560,7 +2647,7 @@ export async function getDeal(id: string): Promise<Record<string, unknown> | nul
   if (!recordId) return null;
   await initZohoWidget();
   const getRecord = getSdk()?.CRM?.API?.getRecord;
-  if (getRecord) {
+  if (getRecord && !skipZdbConnection()) {
     try {
       const result = await getRecord({ Entity: "Deals", RecordID: recordId });
       const records = extractDealRecords(result);
@@ -2888,7 +2975,7 @@ async function searchModuleRecords(moduleName: string, claimNumber: string, deal
     { Type: "criteria", Query: `(Claim_List:equals:${claim})` },
     dealId ? { Type: "criteria", Query: `(Claim_List:equals:${dealId})` } : null,
   ].filter(Boolean) as Array<{ Type: string; Query: string }>;
-  if (search) {
+  if (search && !skipZdbConnection()) {
     for (const query of queries) {
       try {
         const result = await search({ Entity: module, Type: query.Type, Query: query.Query });
@@ -2947,7 +3034,7 @@ async function fetchEntityRelatedRecords(
   const name = String(relatedList || "").trim();
   if (!module || !id || !name) return [];
   const getRelated = getSdk()?.CRM?.API?.getRelatedRecords;
-  if (getRelated) {
+  if (getRelated && !skipZdbConnection()) {
     try {
       const result = await getRelated({
         Entity: module,
@@ -3040,7 +3127,7 @@ async function getCrmRecord(moduleName: string, recordId: string): Promise<Recor
   const id = String(recordId || "").trim();
   if (!module || !id) return null;
   const getRecord = getSdk()?.CRM?.API?.getRecord;
-  if (getRecord) {
+  if (getRecord && !skipZdbConnection()) {
     try {
       const result = await getRecord({ Entity: module, RecordID: id });
       const records = extractCrmRecords(result);
@@ -5149,7 +5236,7 @@ async function searchCpasUsers(userId: string): Promise<CpasUserProfile | null> 
   ];
   const search = getSdk()?.CRM?.API?.searchRecord;
   for (const module of modules) {
-    if (search) {
+    if (search && !skipZdbConnection()) {
       for (const query of queries) {
         try {
           const result = await search({ Entity: module, Type: query.Type, Query: query.Query });
@@ -5234,6 +5321,15 @@ async function invokeZdbInvokeUrl(
   parameters: Record<string, unknown> | string,
   connectionName = "zdbconnection",
 ): Promise<unknown> {
+  if (skipZdbConnection()) {
+    return invokeConnection(connectionName, {
+      url,
+      method: type,
+      type,
+      jsonBody: typeof parameters === "string" ? undefined : parameters,
+      parameters: typeof parameters === "string" ? parameters : undefined,
+    });
+  }
   await initZohoWidget();
   const trigger = getCrmEventTrigger();
   const encoded = typeof parameters === "string" ? parameters : JSON.stringify(parameters);
@@ -5553,7 +5649,7 @@ async function insertCrmRecordZdb(entity: string, apiData: Record<string, unknow
 async function insertCrmRecord(entity: string, apiData: Record<string, unknown>): Promise<unknown> {
   await initZohoWidget();
   const insert = getSdk()?.CRM?.API?.insertRecord;
-  if (insert) {
+  if (insert && !skipZdbConnection()) {
     try {
       const result = await withWriteTimeout(
         Promise.resolve(insert({ Entity: entity, APIData: apiData })),
@@ -5602,7 +5698,7 @@ async function getCrmModuleRecord(entity: string, recordId: string): Promise<Rec
   if (!id) return null;
   await initZohoWidget();
   const getRecord = getSdk()?.CRM?.API?.getRecord;
-  if (getRecord) {
+  if (getRecord && !skipZdbConnection()) {
     try {
       const result = await getRecord({ Entity: entity, RecordID: id });
       const records = extractDealRecords(result);
@@ -5631,7 +5727,7 @@ async function updateCrmRecord(entity: string, recordId: string, fields: Record<
   if (!id) throw new Error(`Missing ${entity} id.`);
   await initZohoWidget();
   const update = getSdk()?.CRM?.API?.updateRecord;
-  if (update) {
+  if (update && !skipZdbConnection()) {
     try {
       const result = await withWriteTimeout(
         Promise.resolve(
@@ -5681,7 +5777,7 @@ export async function insertDealNote(
     ...(owner ? { Owner: owner } : {}),
   };
   const insert = getSdk()?.CRM?.API?.insertRecord;
-  if (insert) {
+  if (insert && !skipZdbConnection()) {
     try {
       const result = await withWriteTimeout(
         Promise.resolve(insert({ Entity: "Notes", APIData: sdkPayload })),
@@ -5706,7 +5802,7 @@ export async function insertDealNote(
 export async function insertConfidenceChange(fields: Record<string, unknown>): Promise<unknown> {
   await initZohoWidget();
   const insert = getSdk()?.CRM?.API?.insertRecord;
-  if (insert) {
+  if (insert && !skipZdbConnection()) {
     try {
       const result = await withWriteTimeout(
         Promise.resolve(insert({ Entity: "Confidence_Changes", APIData: fields })),

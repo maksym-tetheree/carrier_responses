@@ -37,7 +37,7 @@ import {
   isCrmMessageId,
   type ZohoCrmUser,
 } from "./zoho";
-import { skipZdbConnection } from "./config";
+import { graphInboxSetupBanner, skipZdbConnection } from "./config";
 
 function initialPagesCrmDirectory() {
   return primePagesCrmUsersBootstrap();
@@ -1746,8 +1746,9 @@ export default function App() {
               <p>Mail could not load from Microsoft Graph.</p>
               <ul className="setup-steps">
                 <li>
-                  Allow <code>login.microsoftonline.com</code> and <code>graph.microsoft.com</code>{" "}
-                  on connection <code>zdbconnection</code> (or their HTTP connector)
+                  {skipZdbConnection()
+                    ? graphInboxSetupBanner()
+                    : "Allow login.microsoftonline.com and graph.microsoft.com on connection zdbconnection (or their HTTP connector)."}
                 </li>
               </ul>
               {errorDetails ? (
