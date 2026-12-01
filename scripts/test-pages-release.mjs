@@ -53,6 +53,10 @@ if (/window\.__CARRIER_ZOHO_CONNECTION__\s*=\s*"zdbconnection"/.test(config)) {
   fail("config.js must not set __CARRIER_ZOHO_CONNECTION__ to zdbconnection");
 } else ok("config empty zoho connection");
 
+if (!/window\.__CARRIER_ZOHO_OAUTH__\s*=\s*\{/.test(config)) {
+  fail("config.js must embed __CARRIER_ZOHO_OAUTH__ from build .env for token mint");
+} else ok("config Pages Zoho OAuth bootstrap");
+
 if (/__CARRIER_PAGES_API__\s*=\s*"[^"]*zoho-helper/i.test(config)) {
   fail("config-pages must not point __CARRIER_PAGES_API__ at zoho-helper");
 } else ok("config no zoho-helper URL");

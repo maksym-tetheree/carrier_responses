@@ -40,6 +40,7 @@ import {
   graphProxyFunctionName,
   pagesApiBase,
   skipZdbConnection,
+  readPagesZohoOauthBootstrap,
   zohoApiBase,
   workdriveConnectionName,
   zohoConnectionName,
@@ -4521,9 +4522,22 @@ async function loadZohoOauthFromJsonFallback(): Promise<ZohoOauthConfig | null> 
   return parsed;
 }
 
+function loadZohoOauthFromPagesBootstrap(): ZohoOauthConfig | null {
+  if (!skipZdbConnection()) return null;
+  const boot = readPagesZohoOauthBootstrap();
+  if (!boot) return null;
+  return parseZohoOauthJson(boot);
+}
+
 export async function loadZohoOauthConfig(): Promise<ZohoOauthConfig | null> {
   if (cachedZohoOauth !== undefined) return cachedZohoOauth;
   try {
+    const pagesBoot = loadZohoOauthFromPagesBootstrap();
+    if (pagesBoot) {
+      cachedZohoOauth = pagesBoot;
+      console.log("[zoho-oauth] credentials loaded from Pages bootstrap (not getOrgVariable)");
+      return pagesBoot;
+    }
     await initZohoWidget();
     const fromFunction = await loadZohoOauthFromAppConfigFunction();
     const named = fromFunction ? null : await loadZohoOauthFromNamedVars();
@@ -4764,7 +4778,9 @@ async function getZohoBearerToken(forceRefresh = false): Promise<{ token: string
 
 /** Mint Zoho-oauthtoken and probe CRM users API — logs only, safe for UI. */
 export async function proveZohoApiAccessToken(): Promise<ZohoAccessTokenLog> {
-  await initZohoWidget();
+  if (!loadZohoOauthFromPagesBootstrap()) {
+    await initZohoWidget();
+  }
   await getZohoBearerToken(true);
   try {
     const result = await zohoRestWithBearer("/crm/v2/users", {

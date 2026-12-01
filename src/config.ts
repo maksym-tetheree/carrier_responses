@@ -70,6 +70,34 @@ function windowConfig(key: keyof Window): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+export type PagesZohoOauthBootstrap = {
+  client_id: string;
+  client_secret: string;
+  refresh_token: string;
+  accounts_url?: string;
+  api_url?: string;
+  grant_type?: string;
+};
+
+/** Pages publish injects OAuth from build .env when CRM getOrgVariable is unavailable. */
+export function readPagesZohoOauthBootstrap(): PagesZohoOauthBootstrap | null {
+  if (typeof window === "undefined") return null;
+  const raw = window.__CARRIER_ZOHO_OAUTH__;
+  if (!raw || typeof raw !== "object") return null;
+  const client_id = String((raw as PagesZohoOauthBootstrap).client_id || "").trim();
+  const client_secret = String((raw as PagesZohoOauthBootstrap).client_secret || "").trim();
+  const refresh_token = String((raw as PagesZohoOauthBootstrap).refresh_token || "").trim();
+  if (!client_id || !client_secret || !refresh_token) return null;
+  return {
+    client_id,
+    client_secret,
+    refresh_token,
+    accounts_url: String((raw as PagesZohoOauthBootstrap).accounts_url || "https://accounts.zoho.com").trim(),
+    api_url: String((raw as PagesZohoOauthBootstrap).api_url || DEFAULT_ZOHO_API).trim(),
+    grant_type: String((raw as PagesZohoOauthBootstrap).grant_type || "refresh_token").trim(),
+  };
+}
+
 export function getGraphMailbox(): string {
   return windowConfig("__CARRIER_GRAPH_MAILBOX__") || DEFAULT_GRAPH_MAILBOX;
 }

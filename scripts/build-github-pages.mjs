@@ -3,12 +3,14 @@
  * Output: site/app/widget.html + assets (relative to widget.html).
  */
 import { execFileSync } from "child_process";
+import dotenv from "dotenv";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { CLAIM_HASH_BOOTSTRAP, SERVICE_ORIGIN_BOOTSTRAP } from "./widget-html-bootstrap.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+dotenv.config({ path: path.join(root, ".env") });
 const dist = path.join(root, "dist");
 const site = path.join(root, "site");
 const appDir = path.join(site, "app");
@@ -94,6 +96,24 @@ if (!/__CARRIER_SKIP_ZDBCONNECTION__/.test(configText)) {
     /window\.__CARRIER_WIDGET_MODE__\s*=\s*"pages";/,
     'window.__CARRIER_WIDGET_MODE__ = "pages";\nwindow.__CARRIER_SKIP_ZDBCONNECTION__ = "1";',
   );
+}
+const zohoClientId = String(process.env.ZOHO_CLIENT_ID || "").trim();
+const zohoClientSecret = String(process.env.ZOHO_CLIENT_SECRET || "").trim();
+const zohoRefresh = String(process.env.ZOHO_REFRESH_TOKEN || "").trim();
+if (zohoClientId && zohoClientSecret && zohoRefresh) {
+  const oauth = {
+    client_id: zohoClientId,
+    client_secret: zohoClientSecret,
+    refresh_token: zohoRefresh,
+    accounts_url: String(process.env.ZOHO_ACCOUNTS_URL || "https://accounts.zoho.com").replace(/\/+$/, ""),
+    api_url: String(process.env.ZOHO_API_URL || "https://www.zohoapis.com").replace(/\/+$/, ""),
+    grant_type: "refresh_token",
+  };
+  configText = configText.replace(/\nwindow\.__CARRIER_ZOHO_OAUTH__\s*=\s*\{[\s\S]*?\};\s*/g, "\n");
+  configText += `\nwindow.__CARRIER_ZOHO_OAUTH__ = ${JSON.stringify(oauth)};\n`;
+  console.log("Pages OAuth bootstrap: ZOHO_CLIENT_ID yes (from .env at build)");
+} else {
+  console.warn("Pages OAuth bootstrap skipped: set ZOHO_CLIENT_ID / ZOHO_CLIENT_SECRET / ZOHO_REFRESH_TOKEN in .env");
 }
 fs.writeFileSync(configPath, configText);
 fs.copyFileSync(path.join(appDir, "js", "widget.js"), path.join(appDir, "js", widgetBundleName));

@@ -20,6 +20,14 @@ declare global {
     __CARRIER_WEB_TAB__?: string;
     __CARRIER_WIDGET_MODE__?: string;
     __CARRIER_SKIP_ZDBCONNECTION__?: string;
+    __CARRIER_ZOHO_OAUTH__?: {
+      client_id?: string;
+      client_secret?: string;
+      refresh_token?: string;
+      accounts_url?: string;
+      api_url?: string;
+      grant_type?: string;
+    };
     ZOHO?: {
       embeddedApp?: {
         on: (event: string, handler: (data?: unknown) => void) => void;
